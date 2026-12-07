@@ -150,7 +150,7 @@ CREATE TYPE reveal_status_enum AS ENUM (
 );
 
 CREATE TYPE repayment_frequency_enum AS ENUM (
-    'weekly', 'monthly', 'one_time'
+    'daily', 'weekly', 'monthly', 'one_time'
 );
 
 CREATE TYPE agreement_status_enum AS ENUM (
@@ -537,6 +537,8 @@ CREATE TABLE loan_requests (
     country                     TEXT NOT NULL REFERENCES countries(code),
 
     title                       TEXT NOT NULL,
+    loan_category               TEXT,
+    loan_purpose                TEXT,
     purpose                     TEXT NOT NULL,
     description                 TEXT,
     requested_amount            BIGINT NOT NULL CONSTRAINT chk_lr_amount_positive CHECK (requested_amount > 0),
@@ -546,9 +548,9 @@ CREATE TABLE loan_requests (
     -- Borrower's income context. Stored for request review, but not exposed
     -- through the public marketplace listing view.
     income_source               TEXT NOT NULL,          -- e.g. 'Monthly salary from Kampala City Council'
-    preferred_repayment_plan    TEXT NOT NULL           -- weekly, monthly, one_time
+    preferred_repayment_plan    TEXT NOT NULL           -- daily, weekly, monthly, one_time
                                     CONSTRAINT chk_lr_repayment_plan
-                                    CHECK (preferred_repayment_plan IN ('weekly', 'monthly', 'one_time')),
+                                    CHECK (preferred_repayment_plan IN ('daily', 'weekly', 'monthly', 'one_time')),
     repayment_amount_per_period BIGINT NOT NULL         -- e.g. 200000, in the request's own currency
                                     CONSTRAINT chk_lr_repayment_positive CHECK (repayment_amount_per_period > 0),
     repayment_timeline          TEXT NOT NULL,          -- e.g. '4 months starting March 2026'
@@ -575,7 +577,7 @@ CREATE TABLE loan_requests (
     suggested_repayment_frequency TEXT
                                     CONSTRAINT chk_lr_suggested_repayment_frequency
                                     CHECK (suggested_repayment_frequency IS NULL OR
-                                           suggested_repayment_frequency IN ('weekly', 'monthly', 'one_time')),
+                                           suggested_repayment_frequency IN ('daily', 'weekly', 'monthly', 'one_time')),
     suggested_installment_amount BIGINT
                                     CONSTRAINT chk_lr_suggested_installment_positive
                                     CHECK (suggested_installment_amount IS NULL OR suggested_installment_amount > 0),
@@ -639,7 +641,7 @@ CREATE TABLE loan_offers (
     late_fee_pct         NUMERIC(5,2) NOT NULL
                             CONSTRAINT chk_lo_late_fee_range CHECK (late_fee_pct >= 0 AND late_fee_pct <= 100),
     repayment_frequency  TEXT NOT NULL
-                            CONSTRAINT chk_lo_repayment_frequency CHECK (repayment_frequency IN ('weekly', 'monthly', 'one_time')),
+                            CONSTRAINT chk_lo_repayment_frequency CHECK (repayment_frequency IN ('daily', 'weekly', 'monthly', 'one_time')),
     installment_amount   BIGINT NOT NULL
                             CONSTRAINT chk_lo_installment_positive CHECK (installment_amount > 0),
     proposed_expectations TEXT,   -- optional: lender's additional terms or expectations
@@ -1060,6 +1062,8 @@ CREATE VIEW v_loan_listings AS
 SELECT
     lr.id                                                                     AS request_id,
     lr.title,
+    lr.loan_category,
+    lr.loan_purpose,
     lr.purpose,
     lr.district,
     lr.country,
@@ -1165,6 +1169,8 @@ CREATE VIEW v_loan_listing_details AS
 SELECT
     lr.id                                                                     AS request_id,
     lr.title,
+    lr.loan_category,
+    lr.loan_purpose,
     lr.purpose,
     lr.district,
     lr.country,
@@ -2137,17 +2143,17 @@ $$;
 
 -- Sync number_of_offers on loan_requests with pending offers.
 CREATE OR REPLACE FUNCTION trg_fn_sync_offer_count()
-RETURNS TRIGGER LANGUAGE plpgsql
-SET search_path = public AS $$
+RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = '' AS $$
 DECLARE
     v_request_id UUID;
 BEGIN
     v_request_id := COALESCE(NEW.request_id, OLD.request_id);
 
-    UPDATE loan_requests lr
+    UPDATE public.loan_requests lr
        SET number_of_offers = (
            SELECT COUNT(*)::INT
-             FROM loan_offers lo
+             FROM public.loan_offers lo
             WHERE lo.request_id = v_request_id
               AND lo.status = 'pending'
        )
@@ -2300,8 +2306,11 @@ BEGIN
         RAISE EXCEPTION 'NIPANZE_UNAUTHORIZED: Only the listing owner can accept a bid.'
             USING ERRCODE = 'P0021';
     END IF;
-    IF v_listing.status != 'active' THEN
-        RAISE EXCEPTION 'NIPANZE_LISTING_NOT_ACTIVE' USING ERRCODE = 'P0022';
+    IF v_listing.status IS DISTINCT FROM 'active'
+       OR v_listing.expires_at IS NULL
+       OR v_listing.expires_at <= clock_timestamp() THEN
+        RAISE EXCEPTION 'NIPANZE_LISTING_NOT_ACTIVE_OR_EXPIRED: This listing is no longer accepting offers.'
+            USING ERRCODE = 'P0022';
     END IF;
 
     SELECT * INTO v_offer FROM public.loan_offers
@@ -3108,6 +3117,7 @@ REVOKE EXECUTE ON FUNCTION public.handle_new_auth_user() FROM public, authentica
 REVOKE EXECUTE ON FUNCTION public.trg_fn_require_active_account() FROM public, authenticated, anon;
 REVOKE EXECUTE ON FUNCTION public.trg_fn_max_concurrent_requests() FROM public, authenticated, anon;
 REVOKE EXECUTE ON FUNCTION public.trg_fn_validate_offer() FROM public, authenticated, anon;
+REVOKE EXECUTE ON FUNCTION public.trg_fn_sync_offer_count() FROM public, authenticated, anon;
 REVOKE EXECUTE ON FUNCTION public.trg_fn_set_request_country() FROM public, authenticated, anon;
 
 -- Revoke public/anon access on client-facing RPCs and restrict to authenticated/service_role
@@ -3489,7 +3499,32 @@ INSERT INTO currencies (code, name, is_market_currency, market_country, forex_tr
     ('NGN', 'Nigerian Naira',         TRUE,  'NG', FALSE),
     ('ZAR', 'South African Rand',     TRUE,  'ZA', FALSE),
     ('EGP', 'Egyptian Pound',         TRUE,  'EG', FALSE),
-    ('USD', 'US Dollar',              FALSE, NULL, FALSE)
+    ('USD', 'US Dollar',              FALSE, NULL, FALSE),
+    ('BIF', 'Burundian Franc',        FALSE, NULL, FALSE),
+    ('SSP', 'South Sudanese Pound',   FALSE, NULL, FALSE),
+    ('CDF', 'Congolese Franc',        FALSE, NULL, FALSE),
+    ('SOS', 'Somali Shilling',        FALSE, NULL, FALSE),
+    ('ETB', 'Ethiopian Birr',         FALSE, NULL, FALSE),
+    ('DJF', 'Djiboutian Franc',       FALSE, NULL, FALSE),
+    ('ERN', 'Eritrean Nakfa',         FALSE, NULL, FALSE),
+    ('SDG', 'Sudanese Pound',         FALSE, NULL, FALSE),
+    ('KMF', 'Comorian Franc',         FALSE, NULL, FALSE),
+    ('MGA', 'Malagasy Ariary',        FALSE, NULL, FALSE),
+    ('MWK', 'Malawian Kwacha',        FALSE, NULL, FALSE),
+    ('MUR', 'Mauritian Rupee',        FALSE, NULL, FALSE),
+    ('SCR', 'Seychellois Rupee',      FALSE, NULL, FALSE),
+    ('ZMW', 'Zambian Kwacha',         FALSE, NULL, FALSE),
+    ('ZWG', 'Zimbabwe Gold',          FALSE, NULL, FALSE),
+    ('MZN', 'Mozambican Metical',     FALSE, NULL, FALSE),
+    ('EUR', 'Euro',                   FALSE, NULL, FALSE),
+    ('GBP', 'British Pound',          FALSE, NULL, FALSE),
+    ('AED', 'UAE Dirham',             FALSE, NULL, FALSE),
+    ('INR', 'Indian Rupee',           FALSE, NULL, FALSE),
+    ('JPY', 'Japanese Yen',           FALSE, NULL, FALSE),
+    ('CAD', 'Canadian Dollar',        FALSE, NULL, FALSE),
+    ('AUD', 'Australian Dollar',      FALSE, NULL, FALSE),
+    ('CHF', 'Swiss Franc',            FALSE, NULL, FALSE),
+    ('CNY', 'Chinese Yuan',           FALSE, NULL, FALSE)
 ON CONFLICT (code) DO NOTHING;
 
 CREATE INDEX IF NOT EXISTS idx_currencies_forex_enabled
@@ -3870,16 +3905,16 @@ END;
 $$;
 
 CREATE OR REPLACE FUNCTION trg_fn_sync_forex_offer_count()
-RETURNS TRIGGER LANGUAGE plpgsql
-SET search_path = public AS $$
+RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = '' AS $$
 DECLARE
     v_request_id UUID;
 BEGIN
     v_request_id := COALESCE(NEW.request_id, OLD.request_id);
 
-    UPDATE forex_requests fr
+    UPDATE public.forex_requests fr
        SET number_of_offers = (
-           SELECT COUNT(*)::INT FROM forex_offers fo
+           SELECT COUNT(*)::INT FROM public.forex_offers fo
             WHERE fo.request_id = v_request_id AND fo.status = 'pending'
        )
      WHERE fr.id = v_request_id;
@@ -3887,6 +3922,9 @@ BEGIN
     RETURN COALESCE(NEW, OLD);
 END;
 $$;
+
+REVOKE EXECUTE ON FUNCTION public.trg_fn_sync_forex_offer_count()
+    FROM public, authenticated, anon;
 
 
 -- ============================================
@@ -4019,14 +4057,8 @@ SET search_path = public AS $$
 DECLARE
     v_active_count INT;
     v_max          INT;
-    v_kyc_status   kyc_status_enum;
     v_setting_key  TEXT := 'max_concurrent_forex_requests';
 BEGIN
-    SELECT status INTO v_kyc_status FROM kyc_verifications WHERE user_id = NEW.requester_id;
-    IF v_kyc_status = 'approved' THEN
-        v_setting_key := 'max_concurrent_forex_requests_verified';
-    END IF;
-
     SELECT setting_value::INT INTO v_max
     FROM system_settings WHERE setting_key = v_setting_key AND country IS NULL
     ORDER BY country NULLS LAST LIMIT 1;
@@ -5445,7 +5477,12 @@ WHERE code IN ('UG','KE','TZ','RW','BI','SS','CD','SO','NG','ZA','EG');
 -- All market currencies + USD cleared for trading
 UPDATE currencies
 SET forex_trading_enabled = TRUE
-WHERE code IN ('UGX','KES','TZS','RWF','NGN','ZAR','EGP','USD');
+WHERE code IN (
+    'UGX','KES','TZS','RWF','NGN','ZAR','EGP','USD',
+    'BIF','SSP','CDF','SOS','ETB','DJF','ERN','SDG','KMF',
+    'MGA','MWK','MUR','SCR','ZMW','ZWG',
+    'MZN','EUR','GBP','AED','INR','JPY','CAD','AUD','CHF','CNY'
+);
 
 
 -- ============================================
@@ -13049,20 +13086,6 @@ create trigger trg_enforce_loan_request_identity
   before insert on public.loan_requests
   for each row execute function private.trg_enforce_loan_request_identity();
 
--- B. Forex Request Enforcement
-create or replace function private.trg_enforce_forex_request_identity()
-returns trigger language plpgsql security definer as $$
-begin
-  perform private.require_identity_verified(NEW.requester_id);
-  return NEW;
-end;
-$$;
-
-drop trigger if exists trg_enforce_forex_request_identity on public.forex_requests;
-create trigger trg_enforce_forex_request_identity
-  before insert on public.forex_requests
-  for each row execute function private.trg_enforce_forex_request_identity();
-
 -- C. Need Request Enforcement
 create or replace function private.trg_enforce_need_request_identity()
 returns trigger language plpgsql security definer as $$
@@ -14284,8 +14307,8 @@ CREATE TABLE IF NOT EXISTS public.borrower_information (
             'self_employed',
             'business_owner',
             'student',
-            'unemployed',
-            'other'
+            'retired',
+            'unemployed'
         )),
     employer_business_name TEXT,
     is_government_employee BOOLEAN NOT NULL,
@@ -14601,8 +14624,8 @@ insert into public.discovery_question_templates (
 ) values
   (
     'travel_planning_basic',
-    'A quick question',
-    'Are you planning travel in the next few months?',
+    'Plan a trip with Nipanze',
+    'Use Nipanze to request travel services or help planning your trip, then connect with providers who can assist.',
     'travel',
     'travel_international',
     'travel',
@@ -14615,13 +14638,13 @@ insert into public.discovery_question_templates (
     '{"yes": ["destination", "timeframe", "assistance_needed"]}'::jsonb,
     array['UG','KE','TZ','RW','NG','ZA','EG'],
     10,
-    'Explore travel help',
+    'Get travel help',
     '/marketplace'
   ),
   (
     'internship_interest_basic',
-    'A quick question',
-    'Would internship or professional development opportunities be useful to you?',
+    'Explore career opportunities',
+    'Browse internships and career development requests, then contact the people offering opportunities that interest you.',
     'education',
     'education_training',
     'education_career',
@@ -14633,13 +14656,13 @@ insert into public.discovery_question_templates (
     '{"yes": ["industry", "preferred_location", "timeframe"]}'::jsonb,
     array['UG','KE','TZ','RW','NG','ZA','EG'],
     20,
-    'Explore education',
+    'Browse career opportunities',
     '/marketplace'
   ),
   (
     'business_equipment_basic',
-    'Planning something ahead?',
-    'Do you need equipment, logistics, procurement or business services soon?',
+    'Find business support',
+    'Browse equipment, transport, procurement, and business services people offer. Use the + button to post what your business needs.',
     'business',
     'professional_services',
     'business',
@@ -14653,13 +14676,13 @@ insert into public.discovery_question_templates (
     '{"equipment": ["preferred_location", "timeframe"], "logistics": ["preferred_location", "timeframe"], "services": ["preferred_location", "timeframe"], "procurement": ["preferred_location", "timeframe"]}'::jsonb,
     array['UG','KE','TZ','RW','NG','ZA','EG'],
     30,
-    'Discover opportunities',
+    'Find business services',
     '/marketplace'
   ),
   (
     'financial_interest_basic',
-    'Would this be useful to you?',
-    'Are you interested in loans, financing or Forex opportunities?',
+    'Explore finance options',
+    'Compare loan offers or find people to exchange currency with on Nipanze.',
     'financial',
     null,
     'financial',
@@ -14673,7 +14696,7 @@ insert into public.discovery_question_templates (
     '{"loans": ["timeframe"], "forex": ["timeframe"], "both": ["timeframe"]}'::jsonb,
     array['UG','KE','TZ','RW','NG','ZA','EG'],
     40,
-    'Open marketplace',
+    'Explore finance options',
     '/marketplace'
   )
 on conflict (slug) do update
@@ -14691,6 +14714,110 @@ set
   cta_label = excluded.cta_label,
   deep_link = excluded.deep_link,
   is_active = true,
+  updated_at = now();
+
+-- Ensure every category referenced by the templates exists before inserting
+-- templates because need_category_slug has a foreign key to this catalog.
+insert into public.need_categories (slug, name, icon, sort_order, is_active)
+values
+  ('machinery_equipment', 'Machinery & Equipment', '🚜', 1, true),
+  ('transport_logistics', 'Transport & Logistics', '🚚', 2, true),
+  ('specialized_products', 'Specialized Products & Procurement', '🔎', 3, true),
+  ('construction_building', 'Construction & Building', '🏗️', 4, true),
+  ('professional_services', 'Business & Professional Services', '🧑‍💼', 5, true),
+  ('travel_international', 'Travel & International', '✈️', 6, true),
+  ('agriculture_agribusiness', 'Agriculture & Agribusiness', '🌾', 7, true),
+  ('pets_animal_services', 'Pets & Animal Services', '🐾', 8, true),
+  ('energy_utilities', 'Energy & Water', '⚡', 9, true),
+  ('technology_digital', 'Technology & Digital', '💻', 10, true),
+  ('marketing_promotion', 'Marketing & Promotion', '📢', 11, true),
+  ('education_training', 'Education & Training', '🎓', 12, true),
+  ('events_celebrations', 'Events & Celebrations', '🎉', 13, true),
+  ('photo_video_music_talent', 'Photo, Video, Music & Talent', '🎬', 14, true),
+  ('beauty_fashion_styling', 'Beauty, Fashion & Styling', '💄', 15, true),
+  ('domestic_household', 'Domestic & Household', '🏠', 16, true),
+  ('health_medical', 'Health & Medical', '⚕️', 17, true),
+  ('traditional_cultural', 'Traditional & Cultural Services', '🪘', 18, true),
+  ('financial_services', 'Finance & Investments', '💰', 19, true),
+  ('property_real_estate', 'Property & Real Estate', '🏡', 20, true),
+  ('investment_services', 'Investment Services', '📈', 21, true),
+  ('investment_opportunities', 'Investment Opportunities', '🤝', 22, true),
+  ('forex_money_services', 'Forex & Money Services', '💱', 23, true),
+  ('savings_cooperatives', 'Savings & Cooperatives', '🏦', 24, true)
+on conflict (slug) do nothing;
+
+-- Replace the four broad starter questions with one guided prompt per need
+-- category. Existing interaction history is retained for the old templates.
+update public.discovery_question_templates
+set is_active = false, updated_at = now()
+where slug in (
+  'travel_planning_basic',
+  'internship_interest_basic',
+  'business_equipment_basic',
+  'financial_interest_basic'
+);
+
+insert into public.discovery_question_templates (
+  slug, title, question, category, need_category_slug, plan_type,
+  answer_type, options, follow_up_rules, country_codes, priority,
+  cta_label, deep_link, is_active
+)
+select
+  'category_intro_' || source.slug,
+  source.title,
+  source.question,
+  source.category,
+  source.slug,
+  source.plan_type,
+  'single_select',
+  '[]'::jsonb,
+  '{}'::jsonb,
+  null,
+  source.priority,
+  source.cta_label,
+  '/marketplace',
+  true
+from (values
+  ('machinery_equipment', 'Need equipment?', 'Post what you need and compare offers from equipment providers.', 'business', 'business', 10, 'Browse equipment requests'),
+  ('transport_logistics', 'Moving something?', 'Post the route and load, then compare offers from transport providers.', 'business', 'business', 20, 'Browse transport requests'),
+  ('specialized_products', 'Looking for a specific product?', 'Describe the product and compare sourcing offers from suppliers.', 'business', 'business', 30, 'Browse product requests'),
+  ('construction_building', 'Planning construction or repairs?', 'Describe the work and compare offers from contractors and tradespeople.', 'business', 'business', 40, 'Browse construction requests'),
+  ('professional_services', 'Need business support?', 'Describe the help you need and compare offers from professionals.', 'business', 'business', 50, 'Browse professional requests'),
+  ('travel_international', 'Planning a trip?', 'Post a travel request, then compare offers from providers who can assist.', 'travel', 'travel', 60, 'Browse travel requests'),
+  ('agriculture_agribusiness', 'Need farm support?', 'Post what you need and compare responses from agricultural providers.', 'business', 'business', 70, 'Browse agriculture requests'),
+  ('pets_animal_services', 'Need care for your animal?', 'Describe the care you need and compare offers from animal service providers.', 'general', 'general', 80, 'Browse animal care requests'),
+  ('energy_utilities', 'Looking for energy or water help?', 'Describe the project and compare offers from energy and water providers.', 'business', 'business', 90, 'Browse energy and water requests'),
+  ('technology_digital', 'Need tech support?', 'Post your project and compare offers from digital and IT specialists.', 'business', 'business', 100, 'Browse technology requests'),
+  ('marketing_promotion', 'Need marketing help?', 'Describe your campaign and compare offers for content, advertising, or promotion.', 'business', 'business', 110, 'Browse marketing requests'),
+  ('education_training', 'Looking for training or an internship?', 'Post what you are looking for and compare responses from education providers.', 'education', 'education_career', 120, 'Browse education requests'),
+  ('events_celebrations', 'Planning an event?', 'List what you need and compare offers from event providers.', 'business', 'business', 130, 'Browse event requests'),
+  ('photo_video_music_talent', 'Need creative talent?', 'Describe your project and compare offers from photographers, videographers, musicians, or performers.', 'business', 'business', 140, 'Browse creative requests'),
+  ('beauty_fashion_styling', 'Thinking about a massage or beauty appointment?', 'Post what you need and compare service offers and prices from providers.', 'general', 'general', 150, 'Browse beauty requests'),
+  ('domestic_household', 'Need help at home?', 'Describe the support you need and compare offers from household providers.', 'general', 'general', 160, 'Browse household requests'),
+  ('health_medical', 'Looking for health services?', 'Describe the service you need and review responses from health providers.', 'general', 'general', 170, 'Browse health requests'),
+  ('traditional_cultural', 'Planning a cultural event?', 'Describe what you need and review responses from cultural service providers.', 'general', 'general', 180, 'Browse cultural requests'),
+  ('financial_services', 'Exploring a loan?', 'Browse loan offers or post a request for financing.', 'financial', 'financial', 190, 'Browse loan offers'),
+  ('property_real_estate', 'Looking for property?', 'Describe what you are looking for and review responses from property providers.', 'general', 'general', 200, 'Browse property requests'),
+  ('investment_services', 'Need investment support?', 'Review listed services or post a request to compare provider responses.', 'financial', 'financial', 210, 'Browse investment services'),
+  ('investment_opportunities', 'Looking for investor connections?', 'Post what your startup needs and review responses; funding is not guaranteed.', 'financial', 'financial', 220, 'Browse investment opportunities'),
+  ('forex_money_services', 'Exchanging currency or sending money?', 'Browse listed services and compare the rates and fees providers show.', 'financial', 'financial', 230, 'Browse Forex services'),
+  ('savings_cooperatives', 'Interested in a SACCO or savings group?', 'Review group information or post a question to find a suitable cooperative.', 'financial', 'financial', 240, 'Browse savings groups')
+) as source(slug, title, question, category, plan_type, priority, cta_label)
+on conflict (slug) do update
+set
+  title = excluded.title,
+  question = excluded.question,
+  category = excluded.category,
+  need_category_slug = excluded.need_category_slug,
+  plan_type = excluded.plan_type,
+  answer_type = excluded.answer_type,
+  options = excluded.options,
+  follow_up_rules = excluded.follow_up_rules,
+  country_codes = excluded.country_codes,
+  priority = excluded.priority,
+  cta_label = excluded.cta_label,
+  deep_link = excluded.deep_link,
+  is_active = excluded.is_active,
   updated_at = now();
 
 -- ============================================================
@@ -15011,15 +15138,15 @@ comment on column public.need_capabilities.ui_group_slug is
 insert into public.need_categories
   (slug, name, icon, sort_order, is_active)
 values
-  ('technology_digital', 'Technology & Digital', '💻', 1, true),
-  ('marketing_promotion', 'Marketing & Promotion', '📣', 2, true),
-  ('education_training', 'Education & Training', '🎓', 4, true),
-  ('events_production', 'Events & Celebrations', '🎉', 5, true),
-  ('photo_video_music_talent', 'Photo, Video, Music & Talent', '🎬', 6, true),
-  ('beauty_fashion_styling', 'Beauty, Fashion & Styling', '💄', 7, true),
-  ('construction_building', 'Construction & Building', '🏗️', 8, true),
-  ('energy_utilities', 'Energy & Water', '⚡', 9, true),
-  ('agriculture_agribusiness', 'Agriculture', '🌾', 12, true),
+  ('technology_digital', 'Technology & Digital', '💻', 9, true),
+  ('marketing_promotion', 'Marketing & Promotion', '📣', 10, true),
+  ('education_training', 'Education & Training', '🎓', 11, true),
+  ('events_production', 'Events & Celebrations', '🎉', 12, true),
+  ('photo_video_music_talent', 'Photo, Video, Music & Talent', '🎬', 13, true),
+  ('beauty_fashion_styling', 'Beauty, Fashion & Styling', '💄', 14, true),
+  ('construction_building', 'Construction & Building', '🏗️', 4, true),
+  ('energy_utilities', 'Energy & Water', '⚡', 8, true),
+  ('agriculture_agribusiness', 'Agriculture', '🌾', 7, true),
   ('weddings_celebrations', 'Weddings & Celebrations', '🎉', 120, false),
   ('music_video', 'Music & Video', '🎬', 110, false)
 on conflict (slug) do nothing;
@@ -16716,20 +16843,20 @@ commit;
 -- patch_update_categories_v1.sql
 -- =============================================================================
 -- Adjusts Needs categories to the final 14-category list:
---   1.  Technology & Digital
---   2.  Marketing & Promotion          ← NEW top-level category
---   3.  Business & Professional        ← was "Professional & Business Services"
---   4.  Education & Training
---   5.  Events & Celebrations          ← was "Events & Production"
---   6.  Photo, Video, Music & Talent   ← NEW top-level category
---   7.  Beauty, Fashion & Styling      ← NEW top-level category
---   8.  Construction & Building
---   9.  Energy & Water                 ← was "Energy & Utilities"
---  10.  Transport & Logistics
---  11.  Machinery & Equipment
---  12.  Agriculture                    ← was "Agriculture & Agribusiness"
---  13.  Procurement & Sourcing         ← was "Specialized Products & Procurement"
---  14.  Travel & International
+--   1.  Machinery & Equipment
+--   2.  Transport & Logistics
+--   3.  Procurement & Sourcing         ← was "Specialized Products & Procurement"
+--   4.  Construction & Building
+--   5.  Business & Professional        ← was "Professional & Business Services"
+--   6.  Travel & International
+--   7.  Agriculture                    ← was "Agriculture & Agribusiness"
+--   8.  Energy & Water                 ← was "Energy & Utilities"
+--   9.  Technology & Digital
+--  10.  Marketing & Promotion          ← NEW top-level category
+--  11.  Education & Training
+--  12.  Events & Celebrations          ← was "Events & Production"
+--  13.  Photo, Video, Music & Talent   ← NEW top-level category
+--  14.  Beauty, Fashion & Styling      ← NEW top-level category
 --
 -- Safe to re-run: all upserts use ON CONFLICT DO UPDATE.
 -- Never modifies patch.sql / schema.sql / merged.sql.
@@ -16739,47 +16866,47 @@ commit;
 -- 1. Rename existing categories & fix sort orders
 -- ---------------------------------------------------------------------------
 UPDATE public.need_categories
-SET name = 'Technology & Digital',  sort_order = 1
+SET name = 'Technology & Digital',  sort_order = 9
 WHERE slug = 'technology_digital';
 
 UPDATE public.need_categories
-SET name = 'Business & Professional', sort_order = 3
+SET name = 'Business & Professional', sort_order = 5
 WHERE slug = 'professional_services';
 
 UPDATE public.need_categories
-SET name = 'Education & Training',   sort_order = 4
+SET name = 'Education & Training',   sort_order = 11
 WHERE slug = 'education_training';
 
 UPDATE public.need_categories
-SET name = 'Events & Celebrations',  sort_order = 5
+SET name = 'Events & Celebrations',  sort_order = 12
 WHERE slug = 'events_production';
 
 UPDATE public.need_categories
-SET name = 'Construction & Building', sort_order = 8
+SET name = 'Construction & Building', sort_order = 4
 WHERE slug = 'construction_building';
 
 UPDATE public.need_categories
-SET name = 'Energy & Water',          sort_order = 9
+SET name = 'Energy & Water',          sort_order = 8
 WHERE slug = 'energy_utilities';
 
 UPDATE public.need_categories
-SET name = 'Transport & Logistics',   sort_order = 10
+SET name = 'Transport & Logistics',   sort_order = 2
 WHERE slug = 'transport_logistics';
 
 UPDATE public.need_categories
-SET name = 'Machinery & Equipment',   sort_order = 11
+SET name = 'Machinery & Equipment',   sort_order = 1
 WHERE slug = 'machinery_equipment';
 
 UPDATE public.need_categories
-SET name = 'Agriculture',             sort_order = 12
+SET name = 'Agriculture',             sort_order = 7
 WHERE slug = 'agriculture_agribusiness';
 
 UPDATE public.need_categories
-SET name = 'Procurement & Sourcing',  sort_order = 13
+SET name = 'Procurement & Sourcing',  sort_order = 3
 WHERE slug = 'specialized_products';
 
 UPDATE public.need_categories
-SET name = 'Travel & International',  sort_order = 14
+SET name = 'Travel & International',  sort_order = 6
 WHERE slug = 'travel_international';
 
 -- ---------------------------------------------------------------------------
@@ -16788,15 +16915,15 @@ WHERE slug = 'travel_international';
 INSERT INTO public.need_categories (slug, name, icon, sort_order, description, is_active)
 VALUES
   ('marketing_promotion',
-   'Marketing & Promotion', '📣', 2,
+   'Marketing & Promotion', '📣', 10,
    'Digital marketing, social media, advertising, influencer marketing, and brand promotion services.',
    true),
   ('photo_video_music_talent',
-   'Photo, Video, Music & Talent', '🎬', 6,
+   'Photo, Video, Music & Talent', '🎬', 13,
    'Photography, videography, music production, DJs, performers, and creative talent.',
    true),
   ('beauty_fashion_styling',
-   'Beauty, Fashion & Styling', '💄', 7,
+   'Beauty, Fashion & Styling', '💄', 14,
    'Hair styling, makeup, tailoring, fashion design, and personal styling services.',
    true)
 ON CONFLICT (slug) DO UPDATE SET

@@ -26,6 +26,7 @@ export type AdminAccountRow = {
   account_status: AccountStatus;
   is_admin: boolean;
   created_at: string;
+  last_activity_at: string | null;
   plan: SubscriptionPlan;
   subscription_status: string | null;
   kyc_status: KycStatus | "not_submitted";
@@ -54,24 +55,48 @@ export async function searchAdminAccounts(filters: AccountSearchFilters) {
   let allowedIds: Set<string> | null = matchingEmailIds.size ? matchingEmailIds : null;
 
   if (filters.plan && VALID_PLANS.has(filters.plan)) {
-    const { data } = await supabaseAdmin
-      .from("subscriptions")
-      .select("user_id")
-      .eq("status", "active")
-      .eq("plan", filters.plan);
-    allowedIds = intersectIds(allowedIds, new Set((data ?? []).map((row) => row.user_id)));
+    const [{ data: subscriptions, error: subscriptionsError }, { data: profiles, error: profilesError }] =
+      await Promise.all([
+        supabaseAdmin
+          .from("subscriptions")
+          .select("user_id, plan")
+          .eq("status", "active"),
+        filters.plan === "free" ? supabaseAdmin.from("profiles").select("id") : Promise.resolve({ data: [], error: null }),
+      ]);
+    if (subscriptionsError) throw subscriptionsError;
+    if (profilesError) throw profilesError;
+
+    const matchingPlanIds =
+      filters.plan === "free"
+        ? new Set(
+            (profiles ?? [])
+              .map((profile) => profile.id)
+              .filter((id) => !subscriptions?.some((subscription) =>
+                subscription.user_id === id && subscription.plan !== "free"
+              ))
+          )
+        : new Set(
+            (subscriptions ?? [])
+              .filter((subscription) => subscription.plan === filters.plan)
+              .map((subscription) => subscription.user_id)
+          );
+    allowedIds = intersectIds(allowedIds, matchingPlanIds);
   }
 
   if (filters.kycStatus && VALID_KYC_STATUSES.has(filters.kycStatus)) {
-    const { data } = await supabaseAdmin
+    const { data, error } = await supabaseAdmin
       .from("kyc_verifications")
-      .select("user_id")
-      .eq("status", filters.kycStatus);
-    const kycIds = new Set((data ?? []).map((row) => row.user_id));
-    allowedIds =
-      filters.kycStatus === "not_submitted"
-        ? await getUsersWithoutKyc(supabaseAdmin, allowedIds)
-        : intersectIds(allowedIds, kycIds);
+      .select("user_id, status")
+      .eq("status", filters.kycStatus === "not_submitted" ? "not_submitted" : filters.kycStatus);
+    if (error) throw error;
+
+    if (filters.kycStatus === "not_submitted") {
+      const usersWithoutKyc = await getUsersWithoutKyc(supabaseAdmin);
+      for (const row of data ?? []) usersWithoutKyc.add(row.user_id);
+      allowedIds = intersectIds(allowedIds, usersWithoutKyc);
+    } else {
+      allowedIds = intersectIds(allowedIds, new Set((data ?? []).map((row) => row.user_id)));
+    }
   }
 
   if (allowedIds && allowedIds.size === 0) {
@@ -133,6 +158,7 @@ export async function searchAdminAccounts(filters: AccountSearchFilters) {
     if (!kycByUserId.has(kyc.user_id)) kycByUserId.set(kyc.user_id, kyc);
   }
 
+  const lastActivityByUserId = new Map(authUsers.map((user) => [user.id, user.last_sign_in_at]));
   const rows: AdminAccountRow[] = (profiles ?? []).map((profile) => {
     const sub = subByUserId.get(profile.id);
     const kyc = kycByUserId.get(profile.id);
@@ -146,6 +172,7 @@ export async function searchAdminAccounts(filters: AccountSearchFilters) {
       account_status: profile.account_status,
       is_admin: profile.is_admin,
       created_at: profile.created_at,
+      last_activity_at: lastActivityByUserId.get(profile.id) ?? null,
       plan: (sub?.plan ?? "free") as SubscriptionPlan,
       subscription_status: sub?.status ?? null,
       kyc_status: kyc?.status ?? "not_submitted",
@@ -195,16 +222,18 @@ function getMatchingEmailIds(users: AuthUserSummary[], terms: Array<string | und
 }
 
 async function getUsersWithoutKyc(
-  supabaseAdmin: ReturnType<typeof createAdminClient>,
-  allowedIds: Set<string> | null
+  supabaseAdmin: ReturnType<typeof createAdminClient>
 ) {
-  const [{ data: profiles }, { data: kycs }] = await Promise.all([
-    supabaseAdmin.from("profiles").select("id"),
-    supabaseAdmin.from("kyc_verifications").select("user_id"),
-  ]);
+  const [{ data: profiles, error: profilesError }, { data: kycs, error: kycsError }] =
+    await Promise.all([
+      supabaseAdmin.from("profiles").select("id"),
+      supabaseAdmin.from("kyc_verifications").select("user_id"),
+    ]);
+  if (profilesError) throw profilesError;
+  if (kycsError) throw kycsError;
+
   const kycIds = new Set((kycs ?? []).map((kyc) => kyc.user_id));
-  const profileIds = (profiles ?? []).map((profile) => profile.id);
-  return new Set(profileIds.filter((id) => !kycIds.has(id) && (!allowedIds || allowedIds.has(id))));
+  return new Set((profiles ?? []).map((profile) => profile.id).filter((id) => !kycIds.has(id)));
 }
 
 function intersectIds(left: Set<string> | null, right: Set<string>) {
