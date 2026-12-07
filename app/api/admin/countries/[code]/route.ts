@@ -7,8 +7,23 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ co
   if ("error" in admin) return admin.error;
 
   const { code } = await params;
-  const body = await request.json().catch(() => ({}));
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Request body must be valid JSON." }, { status: 400 });
+  }
+  if (!body || typeof body !== "object") {
+    return NextResponse.json({ error: "Request body must be a JSON object." }, { status: 400 });
+  }
   const { is_active, forex_enabled } = body as { is_active?: boolean; forex_enabled?: boolean };
+
+  if (
+    (is_active !== undefined && typeof is_active !== "boolean") ||
+    (forex_enabled !== undefined && typeof forex_enabled !== "boolean")
+  ) {
+    return NextResponse.json({ error: "Market toggles must be boolean values." }, { status: 400 });
+  }
 
   const update: Record<string, unknown> = {};
   if (is_active !== undefined) update.is_active = is_active;
@@ -19,7 +34,15 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ co
   }
 
   const supabaseAdmin = createAdminClient();
-  const { error } = await supabaseAdmin.from("countries").update(update).eq("code", code);
+  const { data: current, error: readError } = await supabaseAdmin
+    .from("countries")
+    .select("code, is_active, forex_enabled")
+    .eq("code", code.toUpperCase())
+    .maybeSingle();
+  if (readError) return NextResponse.json({ error: readError.message }, { status: 500 });
+  if (!current) return NextResponse.json({ error: "Market not found." }, { status: 404 });
+
+  const { error } = await supabaseAdmin.from("countries").update(update).eq("code", code.toUpperCase());
 
   if (error) {
     // forex_enabled will 500 here until the Stage 4.7 migration adds the
@@ -27,14 +50,16 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ co
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  await supabaseAdmin.from("audit_logs").insert({
+  const { error: auditError } = await supabaseAdmin.from("audit_logs").insert({
     user_id: admin.user.id,
     event_type: "admin_action",
     entity_type: "countries",
-    entity_id: null,
-    action: `dashboard_toggle_country:${code}`,
+    entity_id: current.code,
+    action: `dashboard_toggle_country:${current.code}`,
+    old_values: current,
     new_values: update,
   });
 
+  if (auditError) return NextResponse.json({ error: auditError.message }, { status: 500 });
   return NextResponse.json({ ok: true });
 }

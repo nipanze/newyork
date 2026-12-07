@@ -9,6 +9,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getPage, getPageSize, getParam, type DashboardSearchParams } from "@/lib/dashboard-filters";
 import { REFERRAL_STATUS_OPTIONS, asVariant, getCampaignOptions, getCountryOptions, getProfileSummaries, isMissingRelation, migrationMessage, statusOptions } from "@/lib/admin/marketers";
 import { formatDateTime } from "@/lib/utils";
+import { MarketerExportLink } from "@/components/marketer-export-link";
 
 export const dynamic = "force-dynamic";
 
@@ -50,6 +51,7 @@ export default async function ReferralsPage({ searchParams }: { searchParams: Pr
           { name: "from", label: "From", type: "date" },
           { name: "to", label: "To", type: "date" },
         ]} />
+        <MarketerExportLink type="referrals" filters={{ country, campaign, status, from: fromQ, to: toQ }} />
         {isMissingRelation(error) || campaigns.missing ? (
           <p className="rounded-md border border-paper-300 bg-white p-4 text-sm text-ink-600">{migrationMessage()}</p>
         ) : (

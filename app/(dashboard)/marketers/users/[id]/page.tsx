@@ -3,11 +3,13 @@ import { notFound } from "next/navigation";
 import { Header } from "@/components/header";
 import { MarketerNav } from "@/components/marketer-nav";
 import { MarketerActions } from "@/components/marketer-actions";
+import { MarketerCampaignAssignment } from "@/components/marketer-campaign-assignment";
+import { RegenerateReferralCode } from "@/components/regenerate-referral-code";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { asVariant, getProfileSummaries, isMissingRelation, migrationMessage, safeNumber } from "@/lib/admin/marketers";
+import { asVariant, getCampaignOptions, getProfileSummaries, isMissingRelation, migrationMessage, safeNumber } from "@/lib/admin/marketers";
 import { formatAmount, formatDateTime } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -50,6 +52,7 @@ export default async function MarketerDetailPage({ params }: { params: Promise<{
   ]);
 
   const profile = profiles.get(marketer.profile_id);
+  const campaignOptions = await getCampaignOptions();
   const rewardsByReferral = new Map((rewards ?? []).map((reward) => [reward.referral_id, reward]));
   const totals = (rewards ?? []).reduce(
     (acc, reward) => {
@@ -104,6 +107,12 @@ export default async function MarketerDetailPage({ params }: { params: Promise<{
                   { label: "Deactivate", value: "deactivated", variant: "destructive", confirm: "Deactivate this marketer?" },
                 ]}
               />
+              <MarketerCampaignAssignment
+                marketerId={marketer.id}
+                currentCampaignId={marketer.default_campaign_id}
+                campaigns={campaignOptions.options}
+              />
+              <RegenerateReferralCode marketerId={marketer.id} currentCode={marketer.referral_code} />
               <div className="rounded-md border border-paper-300 p-3 text-xs text-ink-500">
                 Referral link: <span className="font-mono text-ink-800">/signup?ref={marketer.referral_code}</span>
               </div>

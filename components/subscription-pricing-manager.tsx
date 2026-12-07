@@ -7,11 +7,10 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Country, SubscriptionPrice } from "@/lib/types";
+import { formatDateTime } from "@/lib/utils";
 
 interface MarketPricingRowProps {
   country: Country;
-  lenderPrice?: SubscriptionPrice;
-  proPrice?: SubscriptionPrice;
 }
 
 export function SubscriptionPricingManager({
@@ -22,11 +21,17 @@ export function SubscriptionPricingManager({
   initialPrices: SubscriptionPrice[];
 }) {
   const [search, setSearch] = useState("");
-  const [pricesMap, setPricesMap] = useState<Record<string, { lender?: number; pro?: number }>>(() => {
-    const map: Record<string, { lender?: number; pro?: number }> = {};
+  const [pricesMap, setPricesMap] = useState<
+    Record<string, { lender?: number; pro?: number; lenderUpdatedAt?: string; proUpdatedAt?: string }>
+  >(() => {
+    const map: Record<
+      string,
+      { lender?: number; pro?: number; lenderUpdatedAt?: string; proUpdatedAt?: string }
+    > = {};
     for (const p of initialPrices) {
       if (!map[p.country_code]) map[p.country_code] = {};
       map[p.country_code][p.plan] = p.price_amount;
+      map[p.country_code][`${p.plan}UpdatedAt`] = p.updated_at;
     }
     return map;
   });
@@ -94,12 +99,15 @@ export function SubscriptionPricingManager({
               country={c}
               initialLender={currentLender}
               initialPro={currentPro}
-              onSaved={(plan, newPrice) => {
+              lenderUpdatedAt={pricesMap[c.code]?.lenderUpdatedAt}
+              proUpdatedAt={pricesMap[c.code]?.proUpdatedAt}
+              onSaved={(plan, newPrice, updatedAt) => {
                 setPricesMap((prev) => ({
                   ...prev,
                   [c.code]: {
                     ...prev[c.code],
                     [plan]: newPrice,
+                    [`${plan}UpdatedAt`]: updatedAt,
                   },
                 }));
               }}
@@ -121,12 +129,16 @@ function MarketPricingRow({
   country,
   initialLender,
   initialPro,
+  lenderUpdatedAt,
+  proUpdatedAt,
   onSaved,
 }: {
   country: Country;
   initialLender: number;
   initialPro: number;
-  onSaved: (plan: "lender" | "pro", price: number) => void;
+  lenderUpdatedAt?: string;
+  proUpdatedAt?: string;
+  onSaved: (plan: "lender" | "pro", price: number, updatedAt: string) => void;
 }) {
   const router = useRouter();
   const [lenderDraft, setLenderDraft] = useState(initialLender.toString());
@@ -136,15 +148,17 @@ function MarketPricingRow({
   const [savingPro, setSavingPro] = useState(false);
   const [msg, setMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-  const isLenderDirty = parseFloat(lenderDraft) !== initialLender && !isNaN(parseFloat(lenderDraft));
-  const isProDirty = parseFloat(proDraft) !== initialPro && !isNaN(parseFloat(proDraft));
+  const isLenderValid = isWholePrice(lenderDraft);
+  const isProValid = isWholePrice(proDraft);
+  const isLenderDirty = lenderDraft !== initialLender.toString();
+  const isProDirty = proDraft !== initialPro.toString();
 
   async function savePlan(plan: "lender" | "pro", amountStr: string, setSaving: (v: boolean) => void) {
-    const amount = parseFloat(amountStr);
-    if (isNaN(amount) || amount < 0) {
-      setMsg({ type: "error", text: "Please enter a valid price." });
+    if (!isWholePrice(amountStr)) {
+      setMsg({ type: "error", text: "Enter a whole-number price from 0 to 9,999,999,999." });
       return;
     }
+    const amount = Number(amountStr);
 
     setSaving(true);
     setMsg(null);
@@ -164,7 +178,7 @@ function MarketPricingRow({
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Failed to update price");
 
-      onSaved(plan, amount);
+      onSaved(plan, amount, json.data.updated_at);
       setMsg({ type: "success", text: `${country.currency_code} ${plan} price saved!` });
       router.refresh();
     } catch (err: any) {
@@ -175,9 +189,13 @@ function MarketPricingRow({
   }
 
   function formatCurrency(val: string) {
-    const num = parseFloat(val);
-    if (isNaN(num)) return `0 ${country.currency_code}`;
+    const num = Number(val);
+    if (!Number.isFinite(num)) return `— ${country.currency_code}`;
     return new Intl.NumberFormat("en-US").format(num) + ` ${country.currency_code}`;
+  }
+
+  function updatedLabel(updatedAt?: string) {
+    return updatedAt ? `Updated ${formatDateTime(updatedAt)}` : "Using default; no saved price";
   }
 
   return (
@@ -207,6 +225,8 @@ function MarketPricingRow({
             <Input
               type="number"
               min="0"
+              max="9999999999"
+              step="1"
               value={lenderDraft}
               onChange={(e) => setLenderDraft(e.target.value)}
               className="h-8 text-xs font-tabular"
@@ -214,13 +234,17 @@ function MarketPricingRow({
             />
             <Button
               size="sm"
-              disabled={!isLenderDirty || savingLender}
+              disabled={!isLenderDirty || !isLenderValid || savingLender}
               onClick={() => savePlan("lender", lenderDraft, setSavingLender)}
               className="h-8 px-3 text-xs shrink-0"
             >
               {savingLender ? "…" : "Save"}
             </Button>
           </div>
+          <p className="text-[10px] text-ink-500">{updatedLabel(lenderUpdatedAt)}</p>
+          {!isLenderValid && lenderDraft !== "" ? (
+            <p className="text-[10px] text-rose-600">Enter a whole-number amount.</p>
+          ) : null}
         </div>
 
         {/* Pro Plan Price Box */}
@@ -235,6 +259,8 @@ function MarketPricingRow({
             <Input
               type="number"
               min="0"
+              max="9999999999"
+              step="1"
               value={proDraft}
               onChange={(e) => setProDraft(e.target.value)}
               className="h-8 text-xs font-tabular"
@@ -242,13 +268,17 @@ function MarketPricingRow({
             />
             <Button
               size="sm"
-              disabled={!isProDirty || savingPro}
+              disabled={!isProDirty || !isProValid || savingPro}
               onClick={() => savePlan("pro", proDraft, setSavingPro)}
               className="h-8 px-3 text-xs shrink-0"
             >
               {savingPro ? "…" : "Save"}
             </Button>
           </div>
+          <p className="text-[10px] text-ink-500">{updatedLabel(proUpdatedAt)}</p>
+          {!isProValid && proDraft !== "" ? (
+            <p className="text-[10px] text-rose-600">Enter a whole-number amount.</p>
+          ) : null}
         </div>
       </div>
 
@@ -265,4 +295,9 @@ function MarketPricingRow({
       )}
     </div>
   );
+}
+
+function isWholePrice(value: string) {
+  const amount = Number(value);
+  return value.trim() !== "" && Number.isSafeInteger(amount) && amount >= 0 && amount <= 9_999_999_999;
 }

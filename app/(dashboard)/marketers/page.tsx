@@ -22,6 +22,9 @@ import {
 } from "@/lib/admin/marketers";
 import { BadgeCheck, Banknote, Megaphone, MousePointerClick, ShieldAlert, Users } from "lucide-react";
 import { formatAmount, formatDateTime } from "@/lib/utils";
+import { fetchAllPages } from "@/lib/admin/fetch-all-pages";
+import { MarketerExportLink } from "@/components/marketer-export-link";
+import { MonthlyMarketerActivity } from "@/components/monthly-marketer-activity";
 
 export const dynamic = "force-dynamic";
 
@@ -60,6 +63,15 @@ export default async function MarketersOverviewPage({
     ? await supabase.from("profiles").select("id, full_name, country").in("id", profileIds)
     : { data: [] };
   const profileById = new Map((profiles ?? []).map((p) => [p.id, p]));
+
+  const activity = await getMonthlyActivity(supabase, {
+    country,
+    campaign,
+    referralStatus,
+    rewardStatus,
+    from,
+    to,
+  });
 
   const [
     { count: activeMarketers },
@@ -114,6 +126,16 @@ export default async function MarketersOverviewPage({
             { name: "to", label: "To", type: "date" },
           ]}
         />
+        <div className="flex flex-wrap gap-2">
+          <MarketerExportLink
+            type="referrals"
+            filters={{ country, campaign, status: referralStatus, from, to }}
+          />
+          <MarketerExportLink
+            type="rewards"
+            filters={{ campaign, status: rewardStatus, from, to }}
+          />
+        </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatCard label="Total marketers" value={totalMarketers ?? 0} icon={Users} />
@@ -130,6 +152,8 @@ export default async function MarketersOverviewPage({
           <StatCard label="Active campaigns" value={activeCampaigns ?? 0} icon={Megaphone} />
           <StatCard label="Risk reviews" value={riskCount ?? 0} icon={ShieldAlert} tone={riskCount ? "alert" : "neutral"} />
         </div>
+
+        <MonthlyMarketerActivity points={activity} />
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           <Card className="lg:col-span-2">
@@ -202,4 +226,62 @@ async function getFilteredRewards({ supabase, campaign, status, from, to }: any)
   if (campaign) query = query.eq("campaign_id", campaign);
   if (status) query = query.eq("status", status);
   return applyDateRange(query, "created_at", from, to);
+}
+
+async function getMonthlyActivity(
+  supabase: ReturnType<typeof createAdminClient>,
+  filters: {
+    country: string;
+    campaign: string;
+    referralStatus: string;
+    rewardStatus: string;
+    from: string;
+    to: string;
+  }
+) {
+  const now = new Date();
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5, 1));
+  const startDate = start.toISOString();
+  const filteredStart = filters.from
+    ? new Date(`${filters.from}T00:00:00.000Z`) > start
+      ? `${filters.from}T00:00:00.000Z`
+      : startDate
+    : startDate;
+  const months = Array.from({ length: 6 }, (_, index) => {
+    const date = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + index, 1));
+    const key = date.toISOString().slice(0, 7);
+    return {
+      month: key,
+      label: new Intl.DateTimeFormat("en", { month: "short", timeZone: "UTC" }).format(date),
+      referrals: 0,
+      rewards: 0,
+    };
+  });
+  const monthByKey = new Map(months.map((month) => [month.month, month]));
+
+  const referralRows = await fetchAllPages<{ created_at: string }>((pageStart, pageEnd) => {
+    let query = supabase.from("referrals").select("created_at").gte("created_at", filteredStart);
+    if (filters.country) query = query.eq("country", filters.country);
+    if (filters.campaign) query = query.eq("campaign_id", filters.campaign);
+    if (filters.referralStatus) query = query.eq("status", filters.referralStatus);
+    if (filters.to) query = query.lte("created_at", `${filters.to}T23:59:59.999Z`);
+    return query.order("created_at").range(pageStart, pageEnd);
+  });
+  const rewardRows = await fetchAllPages<{ created_at: string }>((pageStart, pageEnd) => {
+    let query = supabase.from("referral_rewards").select("created_at").gte("created_at", filteredStart);
+    if (filters.campaign) query = query.eq("campaign_id", filters.campaign);
+    if (filters.rewardStatus) query = query.eq("status", filters.rewardStatus);
+    if (filters.to) query = query.lte("created_at", `${filters.to}T23:59:59.999Z`);
+    return query.order("created_at").range(pageStart, pageEnd);
+  });
+
+  for (const row of referralRows) {
+    const month = monthByKey.get(row.created_at.slice(0, 7));
+    if (month) month.referrals += 1;
+  }
+  for (const row of rewardRows) {
+    const month = monthByKey.get(row.created_at.slice(0, 7));
+    if (month) month.rewards += 1;
+  }
+  return months;
 }

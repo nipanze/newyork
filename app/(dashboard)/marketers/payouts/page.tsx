@@ -58,7 +58,7 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
                       { label: "Approve", value: "approved", variant: "confirm", confirm: "Approve this payout for processing?" },
                       { label: "Processing", value: "processing", variant: "outline" },
                       { label: "Paid", value: "paid", variant: "confirm", confirm: "Only continue if the payout provider/process confirms payment. Mark paid?" },
-                      { label: "Failed", value: "failed", variant: "destructive", confirm: "Mark this payout failed?" },
+                      { label: "Failed", value: "failed", variant: "destructive", reasonRequired: true },
                     ]} /></TableCell>
                   </TableRow>;
                 })}

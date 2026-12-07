@@ -10,6 +10,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getPage, getPageSize, getParam, type DashboardSearchParams } from "@/lib/dashboard-filters";
 import { REWARD_STATUS_OPTIONS, asVariant, getCampaignOptions, getProfileSummaries, isMissingRelation, migrationMessage, statusOptions } from "@/lib/admin/marketers";
 import { formatAmount, formatDateTime } from "@/lib/utils";
+import { MarketerExportLink } from "@/components/marketer-export-link";
 
 export const dynamic = "force-dynamic";
 
@@ -46,6 +47,7 @@ export default async function RewardsPage({ searchParams }: { searchParams: Prom
           { name: "from", label: "Created from", type: "date" },
           { name: "to", label: "Created to", type: "date" },
         ]} />
+        <MarketerExportLink type="rewards" filters={{ campaign, status, from: fromQ, to: toQ }} />
         {isMissingRelation(error) || campaigns.missing ? <p className="rounded-md border border-paper-300 bg-white p-4 text-sm text-ink-600">{migrationMessage()}</p> : (
           <>
             <Table>
@@ -66,7 +68,7 @@ export default async function RewardsPage({ searchParams }: { searchParams: Prom
                     <TableCell className="text-ink-500">{formatDateTime(reward.paid_at)}</TableCell>
                     <TableCell><MarketerActions endpoint={`/api/admin/marketers/rewards/${reward.id}`} actions={[
                       { label: "Approve", value: "approved", variant: "confirm", confirm: "Approve this reward?" },
-                      { label: "Reject", value: "rejected", variant: "destructive", confirm: "Reject this reward?" },
+                      { label: "Reject", value: "rejected", variant: "destructive", reasonRequired: true },
                       { label: "Fraud hold", value: "fraud_hold", variant: "destructive", confirm: "Place this reward on fraud hold?" },
                       { label: "Mark paid", value: "paid", variant: "confirm", confirm: "Only continue if the payout process has verified payment. Mark paid?" },
                     ]} /></TableCell>

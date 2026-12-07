@@ -3,18 +3,27 @@ import { createClient } from "@/lib/supabase/server";
 import { Header } from "@/components/header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SettingRow } from "@/components/setting-row";
+import { SettingOverrideForm } from "@/components/setting-override-form";
 import { ShieldCheck, ArrowRight } from "lucide-react";
+import type { SettingValueType } from "@/lib/admin/setting-validation";
 
 export const dynamic = "force-dynamic";
 
 export default async function SettingsPage() {
   const supabase = await createClient();
 
-  const { data: settings } = await supabase
-    .from("system_settings")
-    .select("setting_id, setting_key, country, setting_value, category")
-    .order("category")
-    .order("setting_key");
+  const [{ data: settings, error: settingsError }, { data: countries, error: countriesError }] =
+    await Promise.all([
+      supabase
+        .from("system_settings")
+        .select("setting_id, setting_key, country, setting_value, setting_type, category, description")
+        .order("category")
+        .order("setting_key"),
+      supabase.from("countries").select("code, name").order("name"),
+    ]);
+
+  if (settingsError) throw new Error(`Could not load system settings: ${settingsError.message}`);
+  if (countriesError) throw new Error(`Could not load markets: ${countriesError.message}`);
 
   const grouped = new Map<string, typeof settings>();
   for (const s of settings ?? []) {
@@ -42,6 +51,24 @@ export default async function SettingsPage() {
             </CardContent>
           </Card>
         </Link>
+        <Card>
+          <CardHeader>
+            <CardTitle>Create a market override</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <SettingOverrideForm
+              settings={(settings ?? [])
+                .filter((setting) => setting.country === null)
+                .map((setting) => ({
+                  setting_key: setting.setting_key,
+                  setting_value: setting.setting_value,
+                  setting_type: setting.setting_type as SettingValueType,
+                  description: setting.description,
+                }))}
+              countries={countries ?? []}
+            />
+          </CardContent>
+        </Card>
         {[...grouped.entries()].map(([category, rows]) => (
           <Card key={category}>
             <CardHeader>
@@ -56,6 +83,8 @@ export default async function SettingsPage() {
                   country={row.country}
                   value={row.setting_value}
                   category={row.category}
+                  description={row.description}
+                  settingType={row.setting_type as SettingValueType}
                 />
               ))}
             </CardContent>

@@ -2,6 +2,7 @@ import { Header } from "@/components/header";
 import { AdminFilterForm } from "@/components/admin-filter-form";
 import { MarketerNav } from "@/components/marketer-nav";
 import { MarketerActions } from "@/components/marketer-actions";
+import { MarketerCampaignForm } from "@/components/marketer-campaign-form";
 import { Pagination } from "@/components/pagination";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -20,6 +21,11 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Pr
   const country = getParam(params, "country");
   const status = getParam(params, "status");
   const countryOptions = await getCountryOptions();
+  const { data: countries, error: countriesError } = await supabase
+    .from("countries")
+    .select("code, name, currency_code")
+    .order("name");
+  if (countriesError) throw new Error(`Could not load markets: ${countriesError.message}`);
 
   let query = supabase.from("referral_campaigns").select("*", { count: "exact" }).order("created_at", { ascending: false });
   if (country) query = query.eq("country", country);
@@ -36,6 +42,7 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Pr
           { name: "country", label: "Country", type: "select", options: countryOptions },
           { name: "status", label: "Status", type: "select", options: statusOptions(CAMPAIGN_STATUS_OPTIONS, "All statuses") },
         ]} />
+        <MarketerCampaignForm countries={countries ?? []} />
         {isMissingRelation(error) ? <p className="rounded-md border border-paper-300 bg-white p-4 text-sm text-ink-600">{migrationMessage()}</p> : (
           <>
             <Table>
@@ -53,15 +60,20 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Pr
                     <TableCell>{campaign.max_referrals ?? "—"}</TableCell>
                     <TableCell>{(campaign.eligible_plans ?? []).join(", ")}</TableCell>
                     <TableCell className="text-ink-500">{formatDateTime(campaign.updated_at)}</TableCell>
-                    <TableCell><MarketerActions endpoint={`/api/admin/marketers/campaigns/${campaign.id}`} actions={[
-                      { label: "Activate", value: "active", variant: "confirm", confirm: "Activate this campaign?" },
-                      { label: "Pause", value: "paused", variant: "outline", confirm: "Pause this campaign?" },
-                      { label: "End", value: "ended", variant: "destructive", confirm: "End this campaign?" },
-                      { label: "Deactivate", value: "deactivated", variant: "destructive", confirm: "Deactivate this campaign?" },
-                    ]} /></TableCell>
+                    <TableCell>
+                      <MarketerActions endpoint={`/api/admin/marketers/campaigns/${campaign.id}`} actions={[
+                        { label: "Activate", value: "active", variant: "confirm", confirm: "Activate this campaign?" },
+                        { label: "Pause", value: "paused", variant: "outline", confirm: "Pause this campaign?" },
+                        { label: "End", value: "ended", variant: "destructive", confirm: "End this campaign?" },
+                        { label: "Deactivate", value: "deactivated", variant: "destructive", confirm: "Deactivate this campaign?" },
+                      ]} />
+                      <div className="mt-2 min-w-64">
+                        <MarketerCampaignForm campaign={campaign} countries={countries ?? []} />
+                      </div>
+                    </TableCell>
                   </TableRow>
                 ))}
-                {!data?.length ? <TableRow><TableCell colSpan={11} className="py-10 text-center text-sm text-ink-500">No campaigns match this filter. Campaign creation can be added on top of this rules table.</TableCell></TableRow> : null}
+                {!data?.length ? <TableRow><TableCell colSpan={11} className="py-10 text-center text-sm text-ink-500">No campaigns match this filter.</TableCell></TableRow> : null}
               </TableBody>
             </Table>
             <Pagination page={page} pageSize={pageSize} total={count ?? 0} searchParams={params} basePath="/marketers/campaigns" />
