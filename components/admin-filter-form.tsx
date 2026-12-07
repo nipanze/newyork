@@ -48,12 +48,13 @@ export function AdminFilterForm({
       const form = formRef.current;
       if (!form) return;
       const fd = new FormData(form);
-      const params = new URLSearchParams();
-      for (const [k, v] of fd.entries()) {
-        const value = String(v).trim();
-        if (value === "") continue;
-        params.set(k, value);
+      const params = new URLSearchParams(window.location.search);
+      for (const field of fields) {
+        const value = String(fd.get(field.name) ?? "").trim();
+        if (value) params.set(field.name, value);
+        else params.delete(field.name);
       }
+      params.set("page", "1");
       const query = params.toString();
       router.push(query ? `${pathname}?${query}` : pathname);
     }, 300);
@@ -64,6 +65,7 @@ export function AdminFilterForm({
       ref={formRef}
       className="rounded-md border border-paper-300 bg-white p-4 shadow-sm"
       onChange={onInputChange}
+      onSubmit={(event) => event.preventDefault()}
     >
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
         {fields.map((field) => (

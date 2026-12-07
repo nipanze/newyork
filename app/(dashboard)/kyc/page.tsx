@@ -7,6 +7,7 @@ import { KycDocumentViewer } from "@/components/kyc-document-viewer";
 import { AdminFilterForm } from "@/components/admin-filter-form";
 import { Pagination } from "@/components/pagination";
 import { formatDateTime } from "@/lib/utils";
+import { fetchAllPages } from "@/lib/admin/fetch-all-pages";
 import Link from "next/link";
 import {
   getPage,
@@ -14,6 +15,7 @@ import {
   getParam,
   type DashboardSearchParams,
 } from "@/lib/dashboard-filters";
+import { searchAdminUserIdsByEmail } from "@/lib/admin/account-search";
 
 export const dynamic = "force-dynamic";
 
@@ -36,57 +38,88 @@ export default async function KycPage({
   const pageSize = getPageSize(params);
 
   const nameQ = getParam(params, "name");
+  const phoneQ = getParam(params, "phone");
+  const emailQ = getParam(params, "email");
   const countryQ = getParam(params, "country");
   const statusQ = getParam(params, "status") || "pending";
   const docTypeQ = getParam(params, "docType");
   const fromQ = getParam(params, "from");
   const toQ = getParam(params, "to");
 
+  let userIds: string[] | null = null;
+  if (nameQ || phoneQ || emailQ || countryQ) {
+    let profileQuery = supabase.from("profiles").select("id");
+    if (nameQ) profileQuery = profileQuery.ilike("full_name", `%${nameQ}%`);
+    if (phoneQ) profileQuery = profileQuery.ilike("phone", `%${phoneQ}%`);
+    if (countryQ) profileQuery = profileQuery.eq("country", countryQ);
+    if (emailQ) {
+      const emailUserIds = await searchAdminUserIdsByEmail(emailQ);
+      profileQuery = profileQuery.in(
+        "id",
+        emailUserIds.length ? emailUserIds : ["00000000-0000-0000-0000-000000000000"]
+      );
+    }
+
+    const matchingProfiles = await fetchAllPages((start, end) => profileQuery.range(start, end));
+    userIds = matchingProfiles.map((profile) => profile.id);
+  }
+
   let query = supabase
     .from("kyc_verifications")
     .select(
-      "id, user_id, national_id_type, national_id_number, national_id_front_url, national_id_back_url, selfie_url, submitted_at, reviewed_at, status, rejection_reason",
+      "id, user_id, verified_by, national_id_type, national_id_number, national_id_front_url, national_id_back_url, selfie_url, submitted_at, reviewed_at, status, rejection_reason",
       { count: "exact" }
     )
     .order("submitted_at", { ascending: true });
 
-  if (statusQ) query = query.eq("status", statusQ);
+  if (statusQ === "all") query = query.neq("status", "not_submitted");
+  else if (statusQ) query = query.eq("status", statusQ);
   if (docTypeQ) query = query.ilike("national_id_type", `%${docTypeQ}%`);
   if (fromQ) query = query.gte("submitted_at", `${fromQ}T00:00:00.000Z`);
   if (toQ) query = query.lte("submitted_at", `${toQ}T23:59:59.999Z`);
+  if (userIds) {
+    query = query.in(
+      "user_id",
+      userIds.length ? userIds : ["00000000-0000-0000-0000-000000000000"]
+    );
+  }
 
   const from = (page - 1) * pageSize;
-  const { data: pending, count } = await query.range(from, from + pageSize - 1);
+  const { data: pending, count, error: kycError } = await query.range(from, from + pageSize - 1);
+  if (kycError) throw kycError;
 
-  const userIds = (pending ?? []).map((k) => k.user_id);
+  const pageProfileIds = [
+    ...new Set(
+      (pending ?? [])
+        .flatMap((kyc) => [kyc.user_id, kyc.verified_by])
+        .filter((id): id is string => Boolean(id))
+    ),
+  ];
 
-  // Fetch profiles — filter by name/country if specified
   let profiles: { id: string; full_name: string | null; country: string; phone: string | null }[] = [];
-  if (userIds.length) {
-    let profileQuery = supabase
+  if (pageProfileIds.length) {
+    const { data, error } = await supabase
       .from("profiles")
       .select("id, full_name, country, phone")
-      .in("id", userIds);
-    if (countryQ) profileQuery = profileQuery.eq("country", countryQ);
-    if (nameQ) profileQuery = profileQuery.ilike("full_name", `%${nameQ}%`);
-    const { data } = await profileQuery;
+      .in("id", pageProfileIds);
+    if (error) throw error;
     profiles = data ?? [];
   }
 
-  const profileById = new Map((profiles).map((p) => [p.id, p]));
+  const profileById = new Map(profiles.map((profile) => [profile.id, profile]));
+  const filteredKyc = pending ?? [];
 
-  // If name/country filters applied, only show KYC whose user matched
-  const filteredKyc = (nameQ || countryQ)
-    ? (pending ?? []).filter((k) => profileById.has(k.user_id))
-    : (pending ?? []);
-
-  const { data: countries } = await supabase.from("countries").select("code, name").order("code");
+  const { data: countries, error: countriesError } = await supabase
+    .from("countries")
+    .select("code, name")
+    .order("code");
+  if (countriesError) throw countriesError;
   const countryOptions = [
     { label: "All countries", value: "" },
     ...((countries ?? []).map((c) => ({ label: `${c.name} (${c.code})`, value: c.code }))),
   ];
 
-  const total = (nameQ || countryQ) ? filteredKyc.length : (count ?? 0);
+  const total = count ?? filteredKyc.length;
 
   return (
     <>
@@ -97,6 +130,8 @@ export default async function KycPage({
           searchParams={params}
           fields={[
             { name: "name", label: "Applicant name", placeholder: "Full name" },
+            { name: "phone", label: "Phone", placeholder: "+256..." },
+            { name: "email", label: "Email", placeholder: "name@example.com" },
             { name: "country", label: "Country", type: "select", options: countryOptions },
             {
               name: "status",
@@ -107,7 +142,7 @@ export default async function KycPage({
                 { label: "Approved", value: "approved" },
                 { label: "Rejected", value: "rejected" },
                 { label: "Expired", value: "expired" },
-                { label: "All statuses", value: "" },
+                { label: "All submitted statuses", value: "all" },
               ],
             },
             {
@@ -142,7 +177,13 @@ export default async function KycPage({
                         </p>
                         <p className="mt-0.5 text-xs text-ink-500">
                           Submitted {formatDateTime(k.submitted_at)}
-                          {k.reviewed_at ? ` · Reviewed ${formatDateTime(k.reviewed_at)}` : ""}
+                          {k.reviewed_at
+                            ? ` · Reviewed ${formatDateTime(k.reviewed_at)}${
+                                k.verified_by
+                                  ? ` by ${profileById.get(k.verified_by)?.full_name ?? "admin"}`
+                                  : ""
+                              }`
+                            : ""}
                         </p>
                         {k.rejection_reason && (
                           <p className="mt-0.5 text-xs text-clay-alert">

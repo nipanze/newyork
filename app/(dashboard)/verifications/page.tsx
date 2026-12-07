@@ -9,6 +9,7 @@ import { Pagination } from "@/components/pagination";
 import { ProviderDocumentViewer } from "@/components/provider-document-viewer";
 import { ProviderReviewActions } from "@/components/provider-review-actions";
 import { formatDateTime } from "@/lib/utils";
+import { fetchAllPages } from "@/lib/admin/fetch-all-pages";
 import {
   getPage,
   getPageSize,
@@ -57,9 +58,18 @@ export default async function VerificationsPage({
   const page = getPage(params);
   const pageSize = getPageSize(params);
 
-  const activeTab = getParam(params, "tab") || "evidence";
+  const requestedTab = getParam(params, "tab");
+  const activeTab = ["evidence", "company", "roles"].includes(requestedTab)
+    ? requestedTab
+    : "evidence";
   const statusQ = getParam(params, "status") || "all";
+  const nameQ = getParam(params, "name");
+  const countryQ = getParam(params, "country");
+  const categoryQ = getParam(params, "category");
+  const fromQ = getParam(params, "from");
+  const toQ = getParam(params, "to");
   const statusForTab = (tab: string) => {
+    if (tab === "company" && statusQ === "expired") return "all";
     if (tab === "roles") {
       return statusQ === "pending" ? "pending_review" : statusQ === "approved" ? "verified" : statusQ;
     }
@@ -78,12 +88,43 @@ export default async function VerificationsPage({
     .single();
 
   // Metrics: counts of pending submissions
-  const [{ count: pendingEvidenceCount }, { count: pendingCompanyCount }, { count: pendingRolesCount }] =
-    await Promise.all([
+  const [
+    { count: pendingEvidenceCount, error: pendingEvidenceError },
+    { count: pendingCompanyCount, error: pendingCompanyError },
+    { count: pendingRolesCount, error: pendingRolesError },
+  ] = await Promise.all([
       supabase.from("provider_capability_evidence").select("*", { count: "exact", head: true }).eq("status", "pending"),
       supabase.from("provider_company_verification_submissions").select("*", { count: "exact", head: true }).eq("status", "pending"),
       supabase.from("provider_role_qualification_claims").select("*", { count: "exact", head: true }).eq("status", "pending_review"),
     ]);
+  if (pendingEvidenceError) throw pendingEvidenceError;
+  if (pendingCompanyError) throw pendingCompanyError;
+  if (pendingRolesError) throw pendingRolesError;
+
+  const [{ data: countries, error: countriesError }, { data: categories, error: categoriesError }] =
+    await Promise.all([
+      supabase.from("countries").select("code, name").order("code"),
+      supabase.from("need_categories").select("slug, name").order("name"),
+    ]);
+  if (countriesError) throw countriesError;
+  if (categoriesError) throw categoriesError;
+
+  let providerIds: string[] | null = null;
+  if (nameQ || countryQ) {
+    let profileQuery = supabase.from("profiles").select("id");
+    if (nameQ) profileQuery = profileQuery.ilike("full_name", `%${nameQ}%`);
+    if (countryQ) profileQuery = profileQuery.eq("country", countryQ);
+    const matchingProfiles = await fetchAllPages((start, end) => profileQuery.range(start, end));
+    providerIds = (matchingProfiles ?? []).map((profile) => profile.id);
+  }
+  const providerIdFilter =
+    providerIds === null
+      ? null
+      : providerIds.length
+        ? providerIds
+        : ["00000000-0000-0000-0000-000000000000"];
+  const submittedFrom = fromQ ? `${fromQ}T00:00:00.000Z` : null;
+  const submittedTo = toQ ? `${toQ}T23:59:59.999Z` : null;
 
   let evidenceRows: any[] = [];
   let companyRows: CompanyVerificationRow[] = [];
@@ -111,8 +152,13 @@ export default async function VerificationsPage({
     if (statusQ && statusQ !== "all") {
       query = query.eq("status", statusQ);
     }
+    if (providerIdFilter) query = query.in("provider_capabilities.user_id", providerIdFilter);
+    if (categoryQ) query = query.eq("provider_capabilities.need_capabilities.category_slug", categoryQ);
+    if (submittedFrom) query = query.gte("created_at", submittedFrom);
+    if (submittedTo) query = query.lte("created_at", submittedTo);
 
-    const { data, count } = await query.range(from, from + pageSize - 1);
+    const { data, count, error } = await query.range(from, from + pageSize - 1);
+    if (error) throw error;
     evidenceRows = data || [];
     totalCount = count || 0;
 
@@ -137,8 +183,13 @@ export default async function VerificationsPage({
     if (statusQ && statusQ !== "all") {
       query = query.eq("status", statusQ);
     }
+    if (providerIdFilter) query = query.in("user_id", providerIdFilter);
+    if (categoryQ) query = query.eq("category_slug", categoryQ);
+    if (submittedFrom) query = query.gte("created_at", submittedFrom);
+    if (submittedTo) query = query.lte("created_at", submittedTo);
 
-    const { data, count } = await query.range(from, from + pageSize - 1);
+    const { data, count, error } = await query.range(from, from + pageSize - 1);
+    if (error) throw error;
     companyRows = data || [];
     totalCount = count || 0;
 
@@ -164,8 +215,13 @@ export default async function VerificationsPage({
     if (statusQ && statusQ !== "all") {
       query = query.eq("status", statusQ);
     }
+    if (providerIdFilter) query = query.in("provider_capabilities.user_id", providerIdFilter);
+    if (categoryQ) query = query.eq("provider_capabilities.need_capabilities.category_slug", categoryQ);
+    if (submittedFrom) query = query.gte("created_at", submittedFrom);
+    if (submittedTo) query = query.lte("created_at", submittedTo);
 
-    const { data, count } = await query.range(from, from + pageSize - 1);
+    const { data, count, error } = await query.range(from, from + pageSize - 1);
+    if (error) throw error;
     roleRows = data || [];
     totalCount = count || 0;
 
@@ -177,12 +233,13 @@ export default async function VerificationsPage({
   }
 
   // Resolve user profiles safely via IDs map
-  const { data: fetchedProfiles } = profileIdsToFetch.length
+  const { data: fetchedProfiles, error: fetchedProfilesError } = profileIdsToFetch.length
     ? await supabase
         .from("profiles")
         .select("id, full_name, phone, country")
         .in("id", profileIdsToFetch)
     : { data: [] };
+  if (fetchedProfilesError) throw fetchedProfilesError;
 
   const profileById = new Map(
     (fetchedProfiles ?? []).map((p) => [p.id, p])
@@ -311,10 +368,37 @@ export default async function VerificationsPage({
                       { label: "Pending", value: "pending" },
                       { label: "Approved", value: "approved" },
                       { label: "Rejected", value: "rejected" },
-                      { label: "Expired", value: "expired" },
+                      ...(activeTab === "company" ? [] : [{ label: "Expired", value: "expired" }]),
                     ]),
               ],
             },
+            { name: "name", label: "Provider name", placeholder: "Full name" },
+            {
+              name: "country",
+              label: "Country",
+              type: "select",
+              options: [
+                { label: "All countries", value: "" },
+                ...(countries ?? []).map((country) => ({
+                  label: `${country.name} (${country.code})`,
+                  value: country.code,
+                })),
+              ],
+            },
+            {
+              name: "category",
+              label: "Category",
+              type: "select",
+              options: [
+                { label: "All categories", value: "" },
+                ...(categories ?? []).map((category) => ({
+                  label: category.name,
+                  value: category.slug,
+                })),
+              ],
+            },
+            { name: "from", label: "Submitted from", type: "date" },
+            { name: "to", label: "Submitted to", type: "date" },
           ]}
         />
       </div>

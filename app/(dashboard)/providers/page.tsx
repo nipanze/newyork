@@ -7,6 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { AdminFilterForm } from "@/components/admin-filter-form";
 import { Pagination } from "@/components/pagination";
 import { formatDateTime } from "@/lib/utils";
+import { fetchAllPages } from "@/lib/admin/fetch-all-pages";
 import {
   getPage,
   getPageSize,
@@ -42,18 +43,26 @@ export default async function ProvidersPage({
     .single();
 
   // Fetch all declared capabilities and category profiles to identify distinct provider users
-  const [{ data: allCapabilities }, { data: allCatProfiles }, { data: allCompanyProfiles }] =
-    await Promise.all([
+  const [allCapabilities, allCatProfiles, allCompanyProfiles] = await Promise.all([
+    fetchAllPages((start, end) =>
       supabase
         .from("provider_capabilities")
-        .select("id, user_id, capability_slug, verification_level, is_active, identity_type"),
+        .select("id, user_id, capability_slug, verification_level, is_active, identity_type")
+        .range(start, end)
+    ),
+    fetchAllPages((start, end) =>
       supabase
         .from("provider_category_profiles")
-        .select("user_id, category_slug, provider_type, updated_at"),
+        .select("user_id, category_slug, provider_type, updated_at")
+        .range(start, end)
+    ),
+    fetchAllPages((start, end) =>
       supabase
         .from("provider_company_profiles")
-        .select("user_id, category_slug, company_name, registration_number"),
-    ]);
+        .select("user_id, category_slug, company_name, registration_number")
+        .range(start, end)
+    ),
+  ]);
 
   // Group capabilities by user_id
   const capsByUser = new Map<string, any[]>();
@@ -84,13 +93,29 @@ export default async function ProvidersPage({
     ...new Set([
       ...(allCapabilities ?? []).map((c) => c.user_id),
       ...(allCatProfiles ?? []).map((cp) => cp.user_id),
+      ...(allCompanyProfiles ?? []).map((cp) => cp.user_id),
     ]),
   ];
+
+  const filteredProviderUserIds = typeQ
+    ? [
+        ...new Set(
+          (allCatProfiles ?? [])
+            .filter((categoryProfile) => categoryProfile.provider_type === typeQ)
+            .map((categoryProfile) => categoryProfile.user_id)
+        ),
+      ]
+    : providerUserIds;
 
   let providersQuery = supabase
     .from("profiles")
     .select("id, full_name, phone, country, district, account_status, created_at", { count: "exact" })
-    .in("id", providerUserIds.length ? providerUserIds : ["00000000-0000-0000-0000-000000000000"]);
+    .in(
+      "id",
+      filteredProviderUserIds.length
+        ? filteredProviderUserIds
+        : ["00000000-0000-0000-0000-000000000000"]
+    );
 
   if (nameQ) {
     providersQuery = providersQuery.ilike("full_name", `%${nameQ}%`);
@@ -99,16 +124,11 @@ export default async function ProvidersPage({
     providersQuery = providersQuery.eq("country", countryQ.toUpperCase());
   }
 
-  const { data: rawProfiles, count } = await providersQuery
+  const { data: rawProfiles, count, error: profilesError } = await providersQuery
     .order("created_at", { ascending: false })
     .range(from, from + pageSize - 1);
-
-  // Filter by provider type if selected (individual vs company)
-  let providers = (rawProfiles ?? []).filter((p) => {
-    if (!typeQ) return true;
-    const userCats = catProfilesByUser.get(p.id) ?? [];
-    return userCats.some((cp) => cp.provider_type === typeQ);
-  });
+  if (profilesError) throw profilesError;
+  const providers = rawProfiles ?? [];
 
   return (
     <div className="flex-1 space-y-6 p-6">

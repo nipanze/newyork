@@ -27,6 +27,14 @@ export default async function KycDetailPage({ params }: { params: Promise<{ id: 
     .select("id, full_name, country, district, phone")
     .eq("id", kyc.user_id)
     .single();
+  const { data: reviewer, error: reviewerError } = kyc.verified_by
+    ? await supabase
+        .from("profiles")
+        .select("id, full_name")
+        .eq("id", kyc.verified_by)
+        .maybeSingle()
+    : { data: null, error: null };
+  if (reviewerError) throw reviewerError;
 
   const statusVariant: Record<string, "confirm" | "signal" | "neutral" | "alert"> = {
     approved: "confirm",
@@ -57,6 +65,7 @@ export default async function KycDetailPage({ params }: { params: Promise<{ id: 
               <Field label="Selfie verified" value={kyc.selfie_verified ? "Yes" : "No"} />
               <Field label="Submitted" value={formatDateTime(kyc.submitted_at)} />
               <Field label="Reviewed" value={formatDateTime(kyc.reviewed_at)} />
+              <Field label="Reviewed by" value={reviewer?.full_name ?? "—"} />
               <Field label="Expires" value={formatDateTime(kyc.expires_at)} />
               {kyc.rejection_reason && (
                 <Field label="Rejection reason" value={kyc.rejection_reason} />

@@ -11,7 +11,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatDate, initials } from "@/lib/utils";
+import { formatDate, formatDateTime, initials } from "@/lib/utils";
 import Link from "next/link";
 import type { AccountStatus } from "@/lib/types";
 import {
@@ -41,7 +41,7 @@ export default async function UsersPage({
   const page = getPage(params);
   const pageSize = getPageSize(params);
 
-  const [{ data: countries }, accountResults] = await Promise.all([
+  const [{ data: countries, error: countriesError }, accountResults] = await Promise.all([
     supabase.from("countries").select("code, name").order("code"),
     searchAdminAccounts({
       q: getParam(params, "q"),
@@ -59,6 +59,7 @@ export default async function UsersPage({
       pageSize,
     }),
   ]);
+  if (countriesError) throw countriesError;
 
   const countryOptions = [
     { label: "All countries", value: "" },
@@ -142,6 +143,7 @@ export default async function UsersPage({
               <TableHead>KYC</TableHead>
               <TableHead>Status</TableHead>
               <TableHead>Joined</TableHead>
+              <TableHead>Last sign-in</TableHead>
               <TableHead />
             </TableRow>
           </TableHeader>
@@ -172,6 +174,7 @@ export default async function UsersPage({
                   <Badge variant={STATUS_VARIANT[p.account_status as AccountStatus]}>{p.account_status}</Badge>
                 </TableCell>
                 <TableCell className="text-ink-500">{formatDate(p.created_at)}</TableCell>
+                <TableCell className="text-ink-500">{formatDateTime(p.last_activity_at)}</TableCell>
                 <TableCell className="text-right">
                   <Link href={`/users/${p.id}`} className="text-xs font-medium text-ink-700 hover:underline">
                     Manage
@@ -181,7 +184,7 @@ export default async function UsersPage({
             ))}
             {!accountResults.rows.length && (
               <TableRow>
-                <TableCell colSpan={8} className="py-10 text-center text-sm text-ink-500">
+                <TableCell colSpan={9} className="py-10 text-center text-sm text-ink-500">
                   No accounts match this filter.
                 </TableCell>
               </TableRow>

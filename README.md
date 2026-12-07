@@ -28,7 +28,9 @@ capability is controlled by `subscription_plan`; operational authority is contro
 ## What This Portal Controls
 
 - **Overview**: platform KPIs, recent listings, active market count, pending KYC count.
-- **Accounts**: user lookup, account status, country, subscription plan, and admin access.
+- **Accounts**: user lookup, account status, country, subscription plan, admin access, and last sign-in.
+- **Providers**: provider directory with category identities, company profiles, and capability summaries.
+- **Verifications**: review queues for capability evidence, company documents, and role qualifications.
 - **KYC review**: pending identity submissions, document viewing, approval, and rejection.
 - **Loans**: loan listing oversight, request detail, offer visibility, and listing status review.
 - **Forex**: forex request oversight once the Stage 4.7 schema is applied.
@@ -91,8 +93,9 @@ SUPABASE_SERVICE_ROLE_KEY=...
 ```
 
 `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` are used by browser/server Supabase
-clients for normal RLS-aware reads. `SUPABASE_SERVICE_ROLE_KEY` is server-only and is used only in
-admin API routes after `requireAdmin()` confirms the current user is an admin.
+clients for normal RLS-aware reads. `SUPABASE_SERVICE_ROLE_KEY` is server-only and is used for
+email lookup on admin-protected server pages and in admin API routes after `requireAdmin()` confirms
+the current user is an admin.
 
 ## Access Control
 
@@ -115,6 +118,8 @@ app/
   (dashboard)/               Protected admin workspace
     dashboard/                KPIs and recent marketplace activity
     users/                    Account list and account detail
+    providers/                Provider directory and profile detail
+    verifications/            Provider evidence, company, and role review queues
     kyc/                      Identity review queue and detail
     loans/                    Loan listings and detail
     forex/                    Forex listing oversight
@@ -141,6 +146,10 @@ The portal expects the same Supabase schema used by the Android app. Important t
 - `loan_requests`, `loan_offers`
 - `forex_requests`, `forex_offers`
 - `kyc_verifications`
+- `provider_capabilities`, `provider_category_profiles`, `provider_identity_presentations`,
+  `provider_company_profiles`
+- `provider_company_verification_submissions`, `provider_capability_evidence`,
+  `provider_role_qualification_claims`
 - `referrals`, `referral_marketers`, `referral_campaigns`, `referral_rewards`,
   `referral_payouts`, `referral_events`
 - `transactions`, `audit_logs`

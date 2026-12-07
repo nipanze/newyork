@@ -261,7 +261,7 @@ Make `/users` and `/users/[id]` the complete account control surface.
 - [x] account status
 - [x] admin badge
 - [x] joined date
-- [ ] last activity where available
+- [x] last sign-in where available
 - [x] actions
 
 ### Backend/data work
@@ -603,6 +603,7 @@ The first milestone is complete when:
   - Category identities, active presentation mode (`personal`, `company`, `company_with_representative`), switch timestamp.
   - Private company details (registration number, team size, years in business, service areas).
   - Declared capabilities with verification level (`provider_verified` vs `self_declared`), `is_active` status, proof files and inline review actions.
+- `/verifications` filters by provider name, country, category, submission date, and SQL-supported status per queue.
 - `/needs` — Needs Marketplace Oversight
   - Requests catalog across all 5 non-financial launch categories.
   - Filter by search query, category slug, status, country.
