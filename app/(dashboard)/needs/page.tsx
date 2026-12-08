@@ -153,8 +153,8 @@ export default async function NeedsPage({
   return (
     <div className="flex-1 space-y-6 p-6">
       <Header
-        title="Needs Marketplace"
-        description="Monitor user needs requests across all categories, competing offers, and reveals."
+        title="Requests"
+        description="Monitor user requests across all categories, competing offers, and reveals."
         adminName={adminProfile?.full_name}
       />
 
@@ -162,7 +162,7 @@ export default async function NeedsPage({
       <div className="grid gap-4 md:grid-cols-3">
         <Card>
           <CardContent className="pt-6">
-            <span className="text-xs font-medium text-ink-500">Total Needs Requests</span>
+            <span className="text-xs font-medium text-ink-500">Total Requests</span>
             <p className="mt-2 text-2xl font-bold text-ink-950">{totalNeeds ?? 0}</p>
           </CardContent>
         </Card>
@@ -187,7 +187,7 @@ export default async function NeedsPage({
           fields={[
             {
               name: "query",
-              label: "Search Needs",
+              label: "Search requests",
               type: "text",
               placeholder: "Title or specs...",
             },

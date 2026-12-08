@@ -4,7 +4,7 @@ import { Header } from "@/components/header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SettingRow } from "@/components/setting-row";
 import { SettingOverrideForm } from "@/components/setting-override-form";
-import { ShieldCheck, ArrowRight } from "lucide-react";
+import { ArrowRight, ShieldCheck, Tags } from "lucide-react";
 import type { SettingValueType } from "@/lib/admin/setting-validation";
 
 export const dynamic = "force-dynamic";
@@ -35,22 +35,46 @@ export default async function SettingsPage() {
     <>
       <Header title="Settings" description="Global defaults and per-market overrides (system_settings)" />
       <main className="flex-1 space-y-4 overflow-y-auto p-6">
-        <Link href="/settings/capabilities" className="block">
-          <Card className="hover:border-ink-400 transition-colors bg-white border-l-4 border-l-amber-signal">
-            <CardContent className="flex items-center justify-between p-4">
-              <div className="flex items-center gap-3">
-                <div className="rounded-md bg-amber-signal-soft p-2 text-ink-900">
-                  <ShieldCheck className="h-5 w-5" />
+        <div className="grid gap-3 md:grid-cols-2">
+          <Link href="/categories" className="block">
+            <Card className="h-full border-l-4 border-l-amber-signal bg-white transition-colors hover:border-ink-400">
+              <CardContent className="flex items-center justify-between p-4">
+                <div className="flex items-center gap-3">
+                  <div className="rounded-md bg-amber-signal-soft p-2 text-ink-900">
+                    <Tags className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-semibold text-ink-900">Manage Categories</h3>
+                    <p className="text-xs text-ink-500">
+                      Configure request, loan, and Forex categories.
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="text-sm font-semibold text-ink-900">Category & Capability Controls</h3>
-                  <p className="text-xs text-ink-500">Change category tiers, control global and per-market availability, and configure proof policies.</p>
+                <ArrowRight className="h-4 w-4 text-ink-400" />
+              </CardContent>
+            </Card>
+          </Link>
+          <Link href="/settings/capabilities" className="block">
+            <Card className="h-full border-l-4 border-l-ink-400 bg-white transition-colors hover:border-ink-600">
+              <CardContent className="flex items-center justify-between p-4">
+                <div className="flex items-center gap-3">
+                  <div className="rounded-md bg-paper-200 p-2 text-ink-900">
+                    <ShieldCheck className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-semibold text-ink-900">
+                      Capability & Verification Policies
+                    </h3>
+                    <p className="text-xs text-ink-500">
+                      Review provider capability rules and verification requirements.
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <ArrowRight className="h-4 w-4 text-ink-400" />
-            </CardContent>
-          </Card>
-        </Link>
+                <ArrowRight className="h-4 w-4 text-ink-400" />
+              </CardContent>
+            </Card>
+          </Link>
+        </div>
         <Card>
           <CardHeader>
             <CardTitle>Create a market override</CardTitle>

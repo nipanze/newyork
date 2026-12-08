@@ -5,7 +5,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { CapabilityPolicyEditor } from "@/components/capability-policy-editor";
-import { CategoryMarketControl } from "@/components/category-market-control";
 import { SlidersHorizontal, ArrowLeft, ShieldCheck } from "lucide-react";
 
 export const dynamic = "force-dynamic";
@@ -27,9 +26,6 @@ export default async function CapabilitiesSettingsPage() {
   const [
     { data: capabilities, error: capabilitiesError },
     { data: requirements, error: requirementsError },
-    { data: categories, error: categoriesError },
-    { data: countries, error: countriesError },
-    { data: countryOverrides, error: overridesError },
   ] = await Promise.all([
     supabase
       .from("need_capabilities")
@@ -41,32 +37,9 @@ export default async function CapabilitiesSettingsPage() {
       .select("*")
       .order("scope_type")
       .order("scope_id"),
-    supabase
-      .from("need_categories")
-      .select("slug, name, icon, sort_order, verification_tier, is_active, allowed_plans")
-      .order("sort_order")
-      .order("name"),
-    supabase.from("countries").select("code, name, is_active").order("name"),
-    (supabase as any)
-      .from("need_category_country_settings")
-      .select("category_slug, country_code, is_enabled"),
   ]);
   if (capabilitiesError) throw new Error(`Could not load capability policies: ${capabilitiesError.message}`);
   if (requirementsError) throw new Error(`Could not load verification requirements: ${requirementsError.message}`);
-  if (countriesError) throw new Error(`Could not load markets: ${countriesError.message}`);
-
-  const missingCategoryControls = /verification_tier|allowed_plans/i.test(categoriesError?.message ?? "");
-  const missingCountrySettings =
-    overridesError?.code === "42P01" ||
-    overridesError?.code === "PGRST205" ||
-    /need_category_country_settings/i.test(overridesError?.message ?? "");
-  if (categoriesError && !missingCategoryControls) {
-    throw new Error(`Could not load categories: ${categoriesError.message}`);
-  }
-  if (overridesError && !missingCountrySettings) {
-    throw new Error(`Could not load category market settings: ${overridesError.message}`);
-  }
-  const categoryControlsReady = !missingCategoryControls && !missingCountrySettings;
 
   return (
     <div className="flex-1 space-y-6 p-6">
@@ -80,32 +53,10 @@ export default async function CapabilitiesSettingsPage() {
       </div>
 
       <Header
-        title="Category & Capability Policies"
-        description="Manage category tiers and market availability for postings and provider services, alongside verification rules."
+        title="Capability & Verification Policies"
+        description="Configure provider capability rules and review the active verification requirements matrix."
         adminName={adminProfile?.full_name}
       />
-
-      {categoryControlsReady ? (
-        <Card>
-          <CardContent className="p-5">
-            <CategoryMarketControl
-              categories={categories ?? []}
-              countries={countries ?? []}
-              countryOverrides={countryOverrides ?? []}
-            />
-          </CardContent>
-        </Card>
-      ) : (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-sm text-clay-alert">Category controls need a database update</CardTitle>
-          </CardHeader>
-          <CardContent className="pt-0 text-sm text-ink-600">
-            Apply <code>sql/patch_category_market_control.sql</code> to enable category tiers,
-            plan access, and per-country visibility.
-          </CardContent>
-        </Card>
-      )}
 
       {/* Explanation Banner */}
       <Card className="bg-paper-100 border-paper-300">

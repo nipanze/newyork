@@ -16,13 +16,15 @@ import {
   Briefcase,
   BadgeCheck,
   Layers,
+  Tags,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
   { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
   { href: "/users", label: "Accounts", icon: Users },
-  { href: "/needs", label: "Needs", icon: Layers },
+  { href: "/needs", label: "Requests", icon: Layers },
+  { href: "/categories", label: "Categories", icon: Tags },
   { href: "/providers", label: "Providers", icon: Briefcase },
   { href: "/verifications", label: "Verifications", icon: BadgeCheck },
   { href: "/loans", label: "Loans", icon: HandCoins },

@@ -117,7 +117,7 @@ export default async function NeedDetailPage({
           href="/needs"
           className="inline-flex items-center gap-1 text-xs text-ink-500 hover:text-ink-800"
         >
-          <ArrowLeft className="h-3 w-3" /> Back to Needs Marketplace
+          <ArrowLeft className="h-3 w-3" /> Back to Requests
         </Link>
       </div>
 
