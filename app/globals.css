@@ -2,13 +2,9 @@
 
 /*
   newyork — design tokens
-  Signature: a "control ledger" feel — a dark instrument-panel sidebar
-  (deep slate/ink) next to a warm paper-white workspace, with a signal-amber
-  accent used only for attention states (pending review, closing soon) and
-  a deep teal for confirmed/active states. Numeric and currency values are
-  always set in DM Mono, matching the tabular-figure convention already
-  used in the Flutter app — the dashboard should feel like the same
-  instrument, not a different product wearing the same logo.
+  A dark control ledger with layered ink surfaces, warm signal amber, and
+  teal confirmation states. Numeric and currency values use DM Mono to
+  match the Flutter app.
 */
 
 @theme {
@@ -16,37 +12,57 @@
   --font-mono: "DM Mono", ui-monospace, "SFMono-Regular", monospace;
 
   --color-ink-950: #0e1116;
-  --color-ink-900: #14181f;
-  --color-ink-800: #1c212b;
-  --color-ink-700: #2a303c;
-  --color-ink-600: #3c4453;
-  --color-ink-500: #5b6577;
+  --color-ink-900: #f2f1ec;
+  --color-ink-800: #deddd6;
+  --color-ink-700: #c3c6ce;
+  --color-ink-600: #a3aab6;
+  --color-ink-500: #838d9e;
+  --color-ink-400: #a4acb9;
+  --color-ink-300: #c5cbd4;
+  --color-ink-200: #303b48;
+  --color-ink-100: #202832;
 
-  --color-paper-50: #fafaf8;
-  --color-paper-100: #f2f1ec;
-  --color-paper-200: #e7e5dc;
-  --color-paper-300: #d7d4c6;
+  --color-paper-50: #0e1116;
+  --color-paper-100: #151a22;
+  --color-paper-200: #202832;
+  --color-paper-300: #303b48;
 
-  --color-amber-signal: #e8a33d;
-  --color-amber-signal-soft: #f6e3c4;
+  --color-amber-signal: #f0ad4e;
+  --color-amber-signal-soft: #392b19;
 
-  --color-teal-confirm: #1c6b5e;
-  --color-teal-confirm-soft: #d8ebe6;
+  --color-teal-confirm: #56b69f;
+  --color-teal-confirm-soft: #16372f;
 
-  --color-clay-alert: #b5452f;
-  --color-clay-alert-soft: #f4dcd6;
+  --color-clay-alert: #ed8976;
+  --color-clay-alert-soft: #3a211f;
 
   --radius-card: 0.625rem;
 }
 
 html {
-  color-scheme: light;
+  color-scheme: dark;
 }
 
 body {
   background-color: var(--color-paper-50);
   color: var(--color-ink-900);
   font-family: var(--font-sans);
+}
+
+.bg-white {
+  background-color: var(--color-paper-100);
+}
+
+aside {
+  --color-ink-900: #14181f;
+  --color-ink-800: #1c212b;
+  --color-ink-700: #2a303c;
+  --color-ink-600: #3c4453;
+  --color-ink-500: #5b6577;
+  --color-paper-50: #fafaf8;
+  --color-paper-100: #f2f1ec;
+  --color-paper-200: #e7e5dc;
+  --color-paper-300: #d7d4c6;
 }
 
 .font-tabular {
