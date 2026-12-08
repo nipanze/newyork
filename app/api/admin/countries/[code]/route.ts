@@ -54,10 +54,14 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ co
     user_id: admin.user.id,
     event_type: "admin_action",
     entity_type: "countries",
-    entity_id: current.code,
+    entity_id: null,
     action: `dashboard_toggle_country:${current.code}`,
-    old_values: current,
-    new_values: update,
+    old_values: {
+      code: current.code,
+      is_active: current.is_active,
+      forex_enabled: current.forex_enabled,
+    },
+    new_values: { code: current.code, ...update },
   });
 
   if (auditError) return NextResponse.json({ error: auditError.message }, { status: 500 });

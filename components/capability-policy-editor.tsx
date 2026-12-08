@@ -18,10 +18,12 @@ export function CapabilityPolicyEditor({
   const [active, setActive] = useState(isActive);
   const [loading, setLoading] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   async function update(newPolicy: string, newActive: boolean) {
     setLoading(true);
     setSaved(false);
+    setError(null);
     try {
       const res = await fetch(`/api/admin/settings/capabilities/${slug}`, {
         method: "PATCH",
@@ -31,15 +33,16 @@ export function CapabilityPolicyEditor({
           is_active: newActive,
         }),
       });
-      setLoading(false);
-      if (res.ok) {
-        setPolicy(newPolicy);
-        setActive(newActive);
-        setSaved(true);
-        setTimeout(() => setSaved(false), 2000);
-        router.refresh();
-      }
-    } catch {
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error ?? "Could not update capability.");
+      setPolicy(newPolicy);
+      setActive(newActive);
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+      router.refresh();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Could not update capability.");
+    } finally {
       setLoading(false);
     }
   }
@@ -68,6 +71,7 @@ export function CapabilityPolicyEditor({
       </Button>
 
       {saved && <span className="text-[10px] text-teal-confirm font-medium">Saved</span>}
+      {error ? <span role="alert" className="text-[10px] text-rose-600">{error}</span> : null}
     </div>
   );
 }

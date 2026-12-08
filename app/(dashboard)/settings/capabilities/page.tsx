@@ -16,25 +16,28 @@ export default async function CapabilitiesSettingsPage() {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const { data: adminProfile } = await supabase
+  const { data: adminProfile, error: adminProfileError } = await supabase
     .from("profiles")
     .select("full_name")
     .eq("id", user?.id ?? "")
     .single();
+  if (adminProfileError && user) throw new Error(`Could not load admin profile: ${adminProfileError.message}`);
 
   // Fetch capabilities with their parent category
-  const { data: capabilities } = await supabase
+  const { data: capabilities, error: capabilitiesError } = await supabase
     .from("need_capabilities")
     .select("*, need_categories ( name, icon, sort_order )")
     .order("category_slug", { ascending: true })
     .order("name", { ascending: true });
+  if (capabilitiesError) throw new Error(`Could not load capability policies: ${capabilitiesError.message}`);
 
   // Fetch verification requirements matrix
-  const { data: requirements } = await supabase
+  const { data: requirements, error: requirementsError } = await supabase
     .from("verification_requirements")
     .select("*")
     .order("scope_type")
     .order("scope_id");
+  if (requirementsError) throw new Error(`Could not load verification requirements: ${requirementsError.message}`);
 
   return (
     <div className="flex-1 space-y-6 p-6">

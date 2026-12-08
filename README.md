@@ -32,8 +32,8 @@ capability is controlled by `subscription_plan`; operational authority is contro
 - **Providers**: provider directory with category identities, company profiles, and capability summaries.
 - **Verifications**: review queues for capability evidence, company documents, and role qualifications.
 - **KYC review**: pending identity submissions, document viewing, approval, and rejection.
-- **Loans**: loan listing oversight, request detail, offer visibility, and listing status review.
-- **Forex**: forex request oversight once the Stage 4.7 schema is applied.
+- **Loans**: loan listing oversight, request detail, offer visibility, cancellation/restoration, and persistent review flags.
+- **Forex**: forex request oversight, cancellation/restoration, and persistent review flags.
 - **Marketers**: referral agents, campaigns, referral attribution, rewards, payouts, risk review,
   and performance analytics for Nipanze-owned marketing rewards only.
 - **Markets & pricing**: country activation, forex enablement, and subscription pricing by market.
@@ -156,17 +156,24 @@ The portal expects the same Supabase schema used by the Android app. Important t
 
 Some screens query newer tables defensively. For example, the Forex page displays a migration
 message if `forex_requests` is not present yet. The Marketer department displays a migration
-message until `sql/patch_marketer_department.sql` is applied. Apply the relevant SQL patches in
-`sql/` as stages are enabled.
+message until `sql/patch_marketer_department.sql` is applied. The base tables must already exist;
+apply the relevant SQL patches in `sql/` as stages are enabled. The full `sql/schema.sql` also
+contains the merged referral schema and demo data for fresh database setup.
 
 Referral-code regeneration also requires applying `sql/patch_marketer_admin_ops.sql` after the
 Marketer department patch. This adds an atomic service-role-only database function to update both
 the marketer and profile referral codes together.
 
+Existing databases must also apply `sql/patch_admin_moderation.sql` to add persistent review flags
+to loan and forex requests. Fresh databases created from `sql/schema.sql` already include these
+columns.
+
 ## Demo Marketer Accounts
 
-`sql/patch_marketer_department.sql` turns existing seeded accounts into marketers for testing.
-They remain normal Nipanze users with extra marketer records attached to `profiles.id`.
+Fresh databases built from `sql/schema.sql` include demo marketer accounts. They remain normal
+Nipanze users with extra marketer records attached to `profiles.id`. The additive
+`sql/patch_marketer_department.sql` creates the admin/referral tables on an existing base schema;
+it does not create test accounts.
 
 All seeded auth users use `Test1234!` unless you changed the seed:
 

@@ -86,7 +86,6 @@ export default async function AuditLogsPage({
                 { label: "KYC approved", value: "kyc_approved" },
                 { label: "KYC rejected", value: "kyc_rejected" },
                 { label: "KYC expired", value: "kyc_expired" },
-                { label: "Admin moderation", value: "admin_moderation" },
               ],
             },
             {

@@ -140,8 +140,8 @@ Both surfaces share:
 | 2 | Overview Control Center | In progress | Rich dashboard with KPIs, filters, queues, and drill-down links |
 | 3 | Accounts Control Center | In progress | Search by name/phone/email and manage user state |
 | 4 | KYC Control Center | Planned | Full KYC review, filtering, rejection reasons, and audit trail |
-| 5 | Loan Moderation | Planned | Listing/offer visibility and moderation controls |
-| 6 | Forex Moderation | Planned | Forex request/offer oversight and market/currency checks |
+| 5 | Loan Moderation | In progress | Listing/offer visibility and moderation controls |
+| 6 | Forex Moderation | In progress | Forex request/offer oversight and market/currency checks |
 | 7 | Markets, Pricing, Settings | Planned | Complete market activation, price, currency, and setting controls |
 | 8 | Transactions & Audit Logs | Planned | Better revenue and compliance search/filter/reporting |
 | 9 | Marketer / Referral Department | In progress | Referral agents, campaigns, rewards, payouts, risk, and analytics |
@@ -354,6 +354,7 @@ Give admins visibility and control over loan listings and offers.
 - [x] borrower phone
 - [x] country
 - [x] status
+- [x] admin review status
 - [x] listed date range
 
 ### Loan controls
@@ -363,6 +364,7 @@ Give admins visibility and control over loan listings and offers.
 - [x] inspect offers
 - [x] cancel/moderate listing
 - [x] mark suspicious or needs review
+- [x] clear review flag and persist reason/status
 - [x] write audit event for moderation
 
 ### Exit criteria
@@ -384,6 +386,7 @@ Give admins visibility and control over forex requests and offers after Stage 4.
 - [x] currency held
 - [x] currency needed
 - [x] status
+- [x] admin review status
 - [x] listed date range
 
 ### Forex controls
@@ -392,6 +395,7 @@ Give admins visibility and control over forex requests and offers after Stage 4.
 - [x] inspect offers
 - [x] view requester profile
 - [x] cancel/moderate request
+- [x] flag/clear review status with reason
 - [x] write audit event for moderation
 
 ### Exit criteria

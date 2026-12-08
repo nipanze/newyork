@@ -43,6 +43,7 @@ export default async function LoansPage({
 
   const countryQ = getParam(params, "country");
   const statusQ = getParam(params, "status");
+  const reviewQ = getParam(params, "reviewStatus");
   const titleQ = getParam(params, "q");
   const fromQ = getParam(params, "from");
   const toQ = getParam(params, "to");
@@ -86,13 +87,14 @@ export default async function LoansPage({
 
   let query = supabase
     .from("loan_requests")
-    .select("id, borrower_id, title, country, district, requested_amount, status, number_of_offers, listed_at, expires_at", {
+    .select("id, borrower_id, title, country, district, requested_amount, status, admin_review_status, number_of_offers, listed_at, expires_at", {
       count: "exact",
     })
     .order("listed_at", { ascending: false });
 
   if (countryQ) query = query.eq("country", countryQ);
   if (statusQ) query = query.eq("status", statusQ);
+  if (reviewQ) query = query.eq("admin_review_status", reviewQ);
   if (titleQ) query = query.ilike("title", `%${titleQ}%`);
   if (fromQ) query = query.gte("listed_at", `${fromQ}T00:00:00.000Z`);
   if (toQ) query = query.lte("listed_at", `${toQ}T23:59:59.999Z`);
@@ -100,7 +102,22 @@ export default async function LoansPage({
 
   const from = (page - 1) * pageSize;
   const { data: loans, count, error: loansError } = await query.range(from, from + pageSize - 1);
-  if (loansError) throw new Error(`Could not load loan listings: ${loansError.message}`);
+  if (loansError) {
+    const missingReviewColumns = /admin_review_status/i.test(loansError.message);
+    if (missingReviewColumns) {
+      return (
+        <>
+          <Header title="Loans" description="Every loan listing across every active market" />
+          <main className="flex-1 p-6">
+            <p role="alert" className="rounded-md border border-clay-alert/30 bg-clay-alert/5 p-4 text-sm text-clay-alert">
+              Apply sql/patch_admin_moderation.sql to enable loan review flags.
+            </p>
+          </main>
+        </>
+      );
+    }
+    throw new Error(`Could not load loan listings: ${loansError.message}`);
+  }
 
   const { data: countries, error: countriesError } = await supabase.from("countries").select("code, name").order("code");
   if (countriesError) throw new Error(`Could not load markets: ${countriesError.message}`);
@@ -132,6 +149,7 @@ export default async function LoansPage({
               <TableHead>Amount</TableHead>
               <TableHead>Offers</TableHead>
               <TableHead>Status</TableHead>
+              <TableHead>Review</TableHead>
               <TableHead>Listed</TableHead>
               <TableHead />
             </TableRow>
@@ -162,6 +180,11 @@ export default async function LoansPage({
                   <TableCell>
                     <Badge variant={STATUS_VARIANT[loan.status as LoanStatus] ?? "neutral"}>{loan.status}</Badge>
                   </TableCell>
+                  <TableCell>
+                    <Badge variant={loan.admin_review_status === "review" ? "signal" : "neutral"}>
+                      {loan.admin_review_status ?? "clear"}
+                    </Badge>
+                  </TableCell>
                   <TableCell className="text-ink-500">{formatDate(loan.listed_at)}</TableCell>
                   <TableCell className="text-right">
                     <Link href={`/loans/${loan.id}`} className="text-xs font-medium text-ink-700 hover:underline">
@@ -173,7 +196,7 @@ export default async function LoansPage({
             })}
             {!loans?.length && (
               <TableRow>
-                <TableCell colSpan={8} className="py-10 text-center text-sm text-ink-500">
+                <TableCell colSpan={9} className="py-10 text-center text-sm text-ink-500">
                   No listings match this filter.
                 </TableCell>
               </TableRow>
@@ -208,6 +231,16 @@ function buildFields(countryOptions: { label: string; value: string }[]) {
         { label: "Contracted", value: "contracted" },
         { label: "Expired", value: "expired" },
         { label: "Cancelled", value: "cancelled" },
+      ],
+    },
+    {
+      name: "reviewStatus",
+      label: "Admin review",
+      type: "select" as const,
+      options: [
+        { label: "All review states", value: "" },
+        { label: "Flagged for review", value: "review" },
+        { label: "Clear", value: "clear" },
       ],
     },
     { name: "from", label: "Listed from", type: "date" as const },

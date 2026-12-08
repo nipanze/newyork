@@ -589,6 +589,12 @@ CREATE TABLE loan_requests (
     number_of_offers            INT NOT NULL DEFAULT 0,
 
     status                      loan_status_enum NOT NULL DEFAULT 'active',
+    admin_review_status         TEXT NOT NULL DEFAULT 'clear'
+                                    CONSTRAINT chk_loan_requests_admin_review_status
+                                    CHECK (admin_review_status IN ('clear', 'review')),
+    admin_review_note           TEXT,
+    admin_reviewed_by           UUID REFERENCES profiles(id) ON DELETE SET NULL,
+    admin_reviewed_at           TIMESTAMPTZ,
 
     listed_at                   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     expires_at                  TIMESTAMP,              -- set by trigger on insert
@@ -988,6 +994,8 @@ CREATE INDEX idx_lr_expires_at    ON loan_requests (expires_at);
 CREATE INDEX idx_lr_district      ON loan_requests (district);
 CREATE INDEX idx_lr_status_exp    ON loan_requests (status, expires_at);
 CREATE INDEX idx_lr_active        ON loan_requests (status) WHERE status = 'active';
+CREATE INDEX IF NOT EXISTS idx_loan_requests_admin_review
+    ON loan_requests (admin_review_status, listed_at DESC);
 
 -- loan_offers
 CREATE INDEX idx_lo_request_id    ON loan_offers (request_id);
@@ -3563,6 +3571,12 @@ CREATE TABLE IF NOT EXISTS forex_requests (
     terms_locked_at        TIMESTAMP,
     number_of_offers       INT NOT NULL DEFAULT 0,
     status                 loan_status_enum NOT NULL DEFAULT 'active',
+    admin_review_status    TEXT NOT NULL DEFAULT 'clear'
+                               CONSTRAINT chk_forex_requests_admin_review_status
+                               CHECK (admin_review_status IN ('clear', 'review')),
+    admin_review_note      TEXT,
+    admin_reviewed_by      UUID REFERENCES profiles(id) ON DELETE SET NULL,
+    admin_reviewed_at      TIMESTAMPTZ,
 
     listed_at               TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     expires_at               TIMESTAMP,
@@ -3590,6 +3604,8 @@ CREATE INDEX IF NOT EXISTS idx_fx_req_country_status  ON forex_requests (country
 CREATE INDEX IF NOT EXISTS idx_fx_req_requester_id    ON forex_requests (requester_id);
 CREATE INDEX IF NOT EXISTS idx_fx_req_status          ON forex_requests (status);
 CREATE INDEX IF NOT EXISTS idx_fx_req_pair            ON forex_requests (currency_held, currency_needed);
+CREATE INDEX IF NOT EXISTS idx_forex_requests_admin_review
+    ON forex_requests (admin_review_status, listed_at DESC);
 
 -- 2.2 forex_offers — deliberately no country column, see comment
 CREATE TABLE IF NOT EXISTS forex_offers (

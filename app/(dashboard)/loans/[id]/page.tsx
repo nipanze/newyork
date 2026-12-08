@@ -55,6 +55,15 @@ export default async function LoanDetailPage({ params }: { params: Promise<{ id:
                 value={formatAmount(loan.repayment_amount_per_period, undefined)}
               />
               <Field label="Status" value={<Badge variant="neutral">{loan.status}</Badge>} />
+              <Field
+                label="Admin review"
+                value={
+                  <Badge variant={loan.admin_review_status === "review" ? "signal" : "neutral"}>
+                    {loan.admin_review_status ?? "clear"}
+                  </Badge>
+                }
+              />
+              {loan.admin_review_note ? <Field label="Review note" value={loan.admin_review_note} /> : null}
               <Field label="Listed" value={formatDateTime(loan.listed_at)} />
               <Field label="Expires" value={formatDateTime(loan.expires_at)} />
             </CardContent>
@@ -77,7 +86,11 @@ export default async function LoanDetailPage({ params }: { params: Promise<{ id:
                 <p className="mt-1 text-xs text-ink-500">Contact details stay hidden until a contract unlocks.</p>
               </div>
 
-              <LoanModerationActions loanId={loan.id} currentStatus={loan.status} />
+              <LoanModerationActions
+                loanId={loan.id}
+                currentStatus={loan.status}
+                currentReviewStatus={loan.admin_review_status ?? "clear"}
+              />
             </CardContent>
           </Card>
         </div>

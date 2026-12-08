@@ -65,6 +65,17 @@ export default async function ForexDetailPage({ params }: { params: Promise<{ id
               />
               <Field label="Market" value={request.country} />
               <Field label="Status" value={<Badge variant="neutral">{request.status}</Badge>} />
+              <Field
+                label="Admin review"
+                value={
+                  <Badge variant={request.admin_review_status === "review" ? "signal" : "neutral"}>
+                    {request.admin_review_status ?? "clear"}
+                  </Badge>
+                }
+              />
+              {request.admin_review_note ? (
+                <Field label="Review note" value={request.admin_review_note} />
+              ) : null}
               <Field label="Listed" value={formatDateTime(request.listed_at)} />
               <Field label="Expires" value={formatDateTime(request.expires_at)} />
             </CardContent>
@@ -86,7 +97,11 @@ export default async function ForexDetailPage({ params }: { params: Promise<{ id
                 )}
               </div>
 
-              <ForexModerationActions requestId={request.id} currentStatus={request.status} />
+              <ForexModerationActions
+                requestId={request.id}
+                currentStatus={request.status}
+                currentReviewStatus={request.admin_review_status ?? "clear"}
+              />
             </CardContent>
           </Card>
         </div>

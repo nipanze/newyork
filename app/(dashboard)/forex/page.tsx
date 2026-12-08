@@ -46,6 +46,7 @@ export default async function ForexPage({
 
   const countryQ = getParam(params, "country");
   const statusQ = getParam(params, "status");
+  const reviewQ = getParam(params, "reviewStatus");
   const currencyHeldQ = getParam(params, "currencyHeld");
   const currencyNeededQ = getParam(params, "currencyNeeded");
   const fromQ = getParam(params, "from");
@@ -91,13 +92,14 @@ export default async function ForexPage({
   let query = (supabase as any)
     .from("forex_requests")
     .select(
-      "id, country, requester_id, currency_held, currency_needed, amount, preferred_rate, status, listed_at, expires_at, number_of_offers",
+      "id, country, requester_id, currency_held, currency_needed, amount, preferred_rate, status, admin_review_status, listed_at, expires_at, number_of_offers",
       { count: "exact" }
     )
     .order("listed_at", { ascending: false });
 
   if (countryQ) query = query.eq("country", countryQ);
   if (statusQ) query = query.eq("status", statusQ);
+  if (reviewQ) query = query.eq("admin_review_status", reviewQ);
   if (currencyHeldQ) query = query.ilike("currency_held", `%${currencyHeldQ}%`);
   if (currencyNeededQ) query = query.ilike("currency_needed", `%${currencyNeededQ}%`);
   if (fromQ) query = query.gte("listed_at", `${fromQ}T00:00:00.000Z`);
@@ -116,6 +118,7 @@ export default async function ForexPage({
       error.code === "42P01" ||
       error.code === "PGRST205" ||
       /relation .*forex_requests.* does not exist/i.test(error.message);
+    const missingReviewColumns = /admin_review_status/i.test(error.message);
     return (
       <>
         <Header title="Forex" description="Peer-to-peer currency exchange requests" />
@@ -123,14 +126,22 @@ export default async function ForexPage({
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
-                <ArrowLeftRight className="h-4 w-4" /> {missingTable ? "Forex module not installed" : "Could not load forex requests"}
+                <ArrowLeftRight className="h-4 w-4" /> {missingTable
+                  ? "Forex module not installed"
+                  : missingReviewColumns
+                    ? "Admin moderation patch required"
+                    : "Could not load forex requests"}
               </CardTitle>
               <CardDescription>
-                {missingTable ? "Apply the forex SQL patch to enable this module." : error.message}
+                {missingTable
+                  ? "Apply the forex SQL patch to enable this module."
+                  : missingReviewColumns
+                    ? "Apply sql/patch_admin_moderation.sql to enable review flags."
+                    : error.message}
               </CardDescription>
             </CardHeader>
             <CardContent className="pt-0 text-sm text-ink-500">
-              {missingTable ? null : `Error: ${error.message}`}
+              {missingTable || missingReviewColumns ? null : `Error: ${error.message}`}
             </CardContent>
           </Card>
         </main>
@@ -166,6 +177,7 @@ export default async function ForexPage({
               <TableHead>Rate</TableHead>
               <TableHead>Offers</TableHead>
               <TableHead>Status</TableHead>
+              <TableHead>Review</TableHead>
               <TableHead>Listed</TableHead>
               <TableHead />
             </TableRow>
@@ -209,6 +221,11 @@ export default async function ForexPage({
                       {req.status}
                     </Badge>
                   </TableCell>
+                  <TableCell>
+                    <Badge variant={req.admin_review_status === "review" ? "signal" : "neutral"}>
+                      {req.admin_review_status ?? "clear"}
+                    </Badge>
+                  </TableCell>
                   <TableCell className="text-ink-500">{formatDate(req.listed_at)}</TableCell>
                   <TableCell className="text-right">
                     <Link
@@ -223,7 +240,7 @@ export default async function ForexPage({
             })}
             {!requests?.length && (
               <TableRow>
-                <TableCell colSpan={9} className="py-10 text-center text-sm text-ink-500">
+                <TableCell colSpan={10} className="py-10 text-center text-sm text-ink-500">
                   No forex requests match this filter.
                 </TableCell>
               </TableRow>
@@ -260,6 +277,16 @@ function buildFields(countryOptions: { label: string; value: string }[]) {
         { label: "Contracted", value: "contracted" },
         { label: "Expired", value: "expired" },
         { label: "Cancelled", value: "cancelled" },
+      ],
+    },
+    {
+      name: "reviewStatus",
+      label: "Admin review",
+      type: "select" as const,
+      options: [
+        { label: "All review states", value: "" },
+        { label: "Flagged for review", value: "review" },
+        { label: "Clear", value: "clear" },
       ],
     },
     { name: "from", label: "Listed from", type: "date" as const },

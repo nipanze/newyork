@@ -3,7 +3,19 @@ import type { DashboardSearchParams } from "@/lib/dashboard-filters";
 import { getParam } from "@/lib/dashboard-filters";
 
 export const MARKETER_STATUS_OPTIONS = ["new", "active", "suspended", "deactivated", "under_review"] as const;
-export const REFERRAL_STATUS_OPTIONS = ["clicked", "registered", "verified", "qualified", "rejected", "fraud_hold"] as const;
+export const REFERRAL_STATUS_OPTIONS = [
+  "clicked",
+  "registered",
+  "verified",
+  "qualified",
+  "reward_pending",
+  "reward_earned",
+  "paid",
+  "rejected",
+  "fraud_flagged",
+  "fraud_hold",
+  "cancelled",
+] as const;
 export const REWARD_STATUS_OPTIONS = ["pending", "approved", "rejected", "paid", "cancelled", "fraud_hold"] as const;
 export const PAYOUT_STATUS_OPTIONS = ["requested", "under_review", "approved", "processing", "paid", "failed", "cancelled"] as const;
 export const CAMPAIGN_STATUS_OPTIONS = ["draft", "active", "paused", "ended", "deactivated"] as const;
@@ -130,9 +142,9 @@ export function escapeIlike(value: string) {
 }
 
 export function asVariant(status: string): "confirm" | "signal" | "alert" | "neutral" {
-  if (["active", "approved", "paid", "qualified", "verified", "clear"].includes(status)) return "confirm";
-  if (["pending", "requested", "under_review", "processing", "review", "new", "draft"].includes(status)) return "signal";
-  if (["suspended", "deactivated", "rejected", "failed", "fraud_hold", "flagged", "cancelled"].includes(status)) return "alert";
+  if (["active", "approved", "paid", "qualified", "verified", "clear", "reward_earned"].includes(status)) return "confirm";
+  if (["pending", "requested", "under_review", "processing", "review", "new", "draft", "reward_pending", "registered", "clicked"].includes(status)) return "signal";
+  if (["suspended", "deactivated", "rejected", "failed", "fraud_hold", "fraud_flagged", "flagged", "cancelled"].includes(status)) return "alert";
   return "neutral";
 }
 
