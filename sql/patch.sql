@@ -3731,15 +3731,24 @@ set search_path = public, private, storage, pg_temp as $$
 declare
   v_user uuid;
   v_slug text;
+  v_category_slug text;
+  v_identity_type text;
   v_owner text;
   v_size bigint;
   v_mime text;
 begin
-  select pc.user_id, pc.capability_slug into v_user, v_slug
+  select pc.user_id, pc.capability_slug, nc.category_slug,
+         coalesce(pc.identity_type, 'both')
+    into v_user, v_slug, v_category_slug, v_identity_type
   from public.provider_capabilities pc
+  join public.need_capabilities nc on nc.slug = pc.capability_slug
   where pc.id = new.provider_capability_id;
   if not found then raise exception 'Provider capability not found.' using errcode = 'P0212'; end if;
-  if new.file_url not like 'evidence/' || v_user::text || '/' || v_slug || '/%' then
+  if new.file_url not like 'evidence/' || v_user::text || '/' || v_slug || '/%'
+     and not (
+       v_identity_type = 'company'
+       and new.file_url like 'evidence/' || v_user::text || '/' || v_category_slug || '/company/%'
+     ) then
     raise exception 'Evidence must use the provider capability folder.' using errcode = 'P0205';
   end if;
   select o.owner_id, (o.metadata->>'size')::bigint,
