@@ -54,14 +54,16 @@ export default async function TransactionsPage({
     allowedUserIds = [userQ];
   } else if (userNameQ) {
     const supabaseAdmin = createAdminClient();
-    const { data: matchedProfiles } = await supabaseAdmin
+    const { data: matchedProfiles, error: profileError } = await supabaseAdmin
       .from("profiles")
       .select("id")
       .ilike("full_name", `%${userNameQ}%`);
+    if (profileError) throw new Error(`Could not search users: ${profileError.message}`);
     allowedUserIds = (matchedProfiles ?? []).map((p) => p.id);
   }
 
-  const { data: countries } = await supabase.from("countries").select("code, name").order("code");
+  const { data: countries, error: countriesError } = await supabase.from("countries").select("code, name").order("code");
+  if (countriesError) throw new Error(`Could not load markets: ${countriesError.message}`);
   const countryOptions = [
     { label: "All countries", value: "" },
     ...((countries ?? []).map((c) => ({ label: `${c.name} (${c.code})`, value: c.code }))),
@@ -101,9 +103,10 @@ export default async function TransactionsPage({
 
   // Resolve user profile names
   const userIds = [...new Set((transactions ?? []).map((t) => t.user_id).filter(Boolean))];
-  const { data: userProfiles } = userIds.length
+  const { data: userProfiles, error: userProfilesError } = userIds.length
     ? await supabase.from("profiles").select("id, full_name").in("id", userIds)
-    : { data: [] };
+    : { data: [], error: null };
+  if (userProfilesError) throw new Error(`Could not load transaction account names: ${userProfilesError.message}`);
   const userById = new Map((userProfiles ?? []).map((p) => [p.id, p]));
 
   return (
@@ -116,8 +119,10 @@ export default async function TransactionsPage({
         <AdminFilterForm resetHref="/transactions" searchParams={params} fields={buildFields(countryOptions)} />
 
         {error ? (
-          <p className="text-sm text-ink-500">
-            No `transactions` table found yet — this ships with Stage 6 (payments).
+          <p role="alert" className="rounded-md border border-clay-alert/30 bg-white p-4 text-sm text-clay-alert">
+            {isMissingTransactionsTable(error)
+              ? "Transactions are not available because the transactions table has not been installed."
+              : `Could not load transactions: ${error.message}`}
           </p>
         ) : (
           <Table>
@@ -168,16 +173,22 @@ export default async function TransactionsPage({
           </Table>
         )}
 
-        <Pagination
-          page={page}
-          pageSize={pageSize}
-          total={count ?? 0}
-          searchParams={params}
-          basePath="/transactions"
-        />
+        {!error ? (
+          <Pagination
+            page={page}
+            pageSize={pageSize}
+            total={count ?? 0}
+            searchParams={params}
+            basePath="/transactions"
+          />
+        ) : null}
       </main>
     </>
   );
+}
+
+function isMissingTransactionsTable(error: { code?: string; message: string }) {
+  return error.code === "42P01" || error.code === "PGRST205" || /relation .*transactions.* does not exist/i.test(error.message);
 }
 
 function buildFields(countryOptions: { label: string; value: string }[]) {

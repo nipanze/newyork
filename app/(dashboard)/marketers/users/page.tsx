@@ -66,6 +66,7 @@ export default async function MarketerListPage({
 
   const from = (page - 1) * pageSize;
   const { data: marketers, count, error } = await query.range(from, from + pageSize - 1);
+  if (error && !isMissingRelation(error)) throw new Error(`Could not load marketers: ${error.message}`);
   if (isMissingRelation(error) || campaigns.missing) {
     return <MissingShell params={params} countryOptions={countryOptions} campaignOptions={campaigns.options} />;
   }

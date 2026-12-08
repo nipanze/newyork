@@ -33,6 +33,8 @@ export function MarketerCampaignForm({
   const router = useRouter();
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [countryCode, setCountryCode] = useState(campaign?.country ?? "");
+  const [rewardCurrency, setRewardCurrency] = useState(campaign?.reward_currency ?? "UGX");
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -95,7 +97,17 @@ export function MarketerCampaignForm({
         </label>
         <label className="grid gap-1 text-xs font-medium text-ink-700">
           Market
-          <select name="country" defaultValue={campaign?.country ?? ""} className="h-9 rounded-md border border-paper-300 bg-white px-3 text-sm">
+          <select
+            name="country"
+            value={countryCode}
+            onChange={(event) => {
+              const nextCountry = event.target.value;
+              setCountryCode(nextCountry);
+              const selectedCountry = countries.find((country) => country.code === nextCountry);
+              if (selectedCountry) setRewardCurrency(selectedCountry.currency_code);
+            }}
+            className="h-9 rounded-md border border-paper-300 bg-white px-3 text-sm"
+          >
             <option value="">All markets</option>
             {countries.map((country) => <option key={country.code} value={country.code}>{country.name} ({country.code})</option>)}
           </select>
@@ -126,7 +138,15 @@ export function MarketerCampaignForm({
         </label>
         <label className="grid gap-1 text-xs font-medium text-ink-700">
           Reward currency
-          <input name="reward_currency" required minLength={3} maxLength={3} defaultValue={campaign?.reward_currency ?? "UGX"} className="h-9 rounded-md border border-paper-300 px-3 text-sm uppercase" />
+          <input
+            name="reward_currency"
+            required
+            minLength={3}
+            maxLength={3}
+            value={rewardCurrency}
+            onChange={(event) => setRewardCurrency(event.target.value.toUpperCase())}
+            className="h-9 rounded-md border border-paper-300 px-3 text-sm uppercase"
+          />
         </label>
         <label className="grid gap-1 text-xs font-medium text-ink-700">
           Start date

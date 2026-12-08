@@ -34,57 +34,65 @@ export default async function NeedDetailPage({
     data: { user: currentUser },
   } = await supabase.auth.getUser();
 
-  const { data: adminProfile } = await supabase
+  const { data: adminProfile, error: adminProfileError } = await supabase
     .from("profiles")
     .select("full_name")
     .eq("id", currentUser?.id ?? "")
     .single();
+  if (adminProfileError && currentUser) {
+    throw new Error(`Could not load admin profile: ${adminProfileError.message}`);
+  }
 
-  const { data: need } = await supabase
+  const { data: need, error: needError } = await supabase
     .from("needs_requests")
     .select("*")
     .eq("request_id", id)
-    .single();
+    .maybeSingle();
 
+  if (needError) throw new Error(`Could not load need request: ${needError.message}`);
   if (!need) {
     notFound();
   }
 
   // Resolve requester profile safely
-  const { data: requester } = need.requester_id
+  const { data: requester, error: requesterError } = need.requester_id
     ? await supabase
         .from("profiles")
         .select("id, full_name, phone, country, district")
         .eq("id", need.requester_id)
-        .single()
-    : { data: null };
+        .maybeSingle()
+    : { data: null, error: null };
+  if (requesterError) throw new Error(`Could not load requester: ${requesterError.message}`);
 
   // Fetch offers for this need
-  const { data: offers } = await supabase
+  const { data: offers, error: offersError } = await supabase
     .from("need_offers")
     .select("*")
     .eq("need_id", id)
     .order("offered_at", { ascending: false });
+  if (offersError) throw new Error(`Could not load need offers: ${offersError.message}`);
 
   const makerIds = [
     ...new Set((offers ?? []).map((o) => o.offer_maker_id).filter(Boolean)),
   ] as string[];
 
-  const { data: makerProfiles } = makerIds.length
+  const { data: makerProfiles, error: makerProfilesError } = makerIds.length
     ? await supabase
         .from("profiles")
         .select("id, full_name, phone, country")
         .in("id", makerIds)
-    : { data: [] };
+    : { data: [], error: null };
+  if (makerProfilesError) throw new Error(`Could not load provider profiles: ${makerProfilesError.message}`);
 
   const makerById = new Map((makerProfiles ?? []).map((p) => [p.id, p]));
 
   // Fetch contact reveals for this need
-  const { data: reveals } = await supabase
+  const { data: reveals, error: revealsError } = await supabase
     .from("need_contact_reveals")
     .select("*")
     .eq("need_id", id)
     .order("unlocked_at", { ascending: false });
+  if (revealsError) throw new Error(`Could not load contact reveals: ${revealsError.message}`);
 
   const partyIds = [
     ...new Set(
@@ -92,12 +100,13 @@ export default async function NeedDetailPage({
     ),
   ] as string[];
 
-  const { data: partyProfiles } = partyIds.length
+  const { data: partyProfiles, error: partyProfilesError } = partyIds.length
     ? await supabase
         .from("profiles")
         .select("id, full_name, phone")
         .in("id", partyIds)
-    : { data: [] };
+    : { data: [], error: null };
+  if (partyProfilesError) throw new Error(`Could not load reveal participants: ${partyProfilesError.message}`);
 
   const partyById = new Map((partyProfiles ?? []).map((p) => [p.id, p]));
 

@@ -25,6 +25,7 @@ export default async function RiskPage({ searchParams }: { searchParams: Promise
     .in("risk_status", signal ? [signal] : ["review", "flagged"])
     .order("last_activity_at", { ascending: false, nullsFirst: false })
     .limit(100);
+  if (error && !isMissingRelation(error)) throw new Error(`Could not load risk items: ${error.message}`);
 
   const profiles = await getProfileSummaries((marketers ?? []).map((m) => m.profile_id));
   let rows = marketers ?? [];

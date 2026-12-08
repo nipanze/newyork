@@ -64,11 +64,13 @@ export default async function ForexPage({
     let profileQuery = supabaseAdmin.from("profiles").select("id");
     if (requesterNameQ) profileQuery = profileQuery.ilike("full_name", `%${requesterNameQ}%`);
     if (requesterPhoneQ) profileQuery = profileQuery.ilike("phone", `%${requesterPhoneQ}%`);
-    const { data: matchedProfiles } = await profileQuery;
+    const { data: matchedProfiles, error: profileError } = await profileQuery;
+    if (profileError) throw new Error(`Could not search requesters: ${profileError.message}`);
     allowedRequesterIds = (matchedProfiles ?? []).map((p) => p.id);
   }
 
-  const { data: countries } = await supabase.from("countries").select("code, name").order("code");
+  const { data: countries, error: countriesError } = await supabase.from("countries").select("code, name").order("code");
+  if (countriesError) throw new Error(`Could not load markets: ${countriesError.message}`);
   const countryOptions = [
     { label: "All countries", value: "" },
     ...((countries ?? []).map((c) => ({ label: `${c.name} (${c.code})`, value: c.code }))),
@@ -110,6 +112,10 @@ export default async function ForexPage({
   ]);
 
   if (error) {
+    const missingTable =
+      error.code === "42P01" ||
+      error.code === "PGRST205" ||
+      /relation .*forex_requests.* does not exist/i.test(error.message);
     return (
       <>
         <Header title="Forex" description="Peer-to-peer currency exchange requests" />
@@ -117,14 +123,14 @@ export default async function ForexPage({
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
-                <ArrowLeftRight className="h-4 w-4" /> Forex module not active yet
+                <ArrowLeftRight className="h-4 w-4" /> {missingTable ? "Forex module not installed" : "Could not load forex requests"}
               </CardTitle>
               <CardDescription>
-                The <code>forex_requests</code> table hasn&apos;t been migrated yet.
+                {missingTable ? "Apply the forex SQL patch to enable this module." : error.message}
               </CardDescription>
             </CardHeader>
             <CardContent className="pt-0 text-sm text-ink-500">
-              Error: {error.message}
+              {missingTable ? null : `Error: ${error.message}`}
             </CardContent>
           </Card>
         </main>
@@ -138,9 +144,10 @@ export default async function ForexPage({
       (requests ?? []).map((r: any) => r.requester_id).filter(Boolean)
     ),
   ] as string[];
-  const { data: requesterProfiles } = requesterIds.length
+  const { data: requesterProfiles, error: requesterProfilesError } = requesterIds.length
     ? await supabase.from("profiles").select("id, full_name, phone").in("id", requesterIds)
-    : { data: [] };
+    : { data: [], error: null };
+  if (requesterProfilesError) throw new Error(`Could not load requester names: ${requesterProfilesError.message}`);
   const requesterById = new Map((requesterProfiles ?? []).map((p) => [p.id, p]));
 
   return (

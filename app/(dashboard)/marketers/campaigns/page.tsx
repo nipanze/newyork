@@ -32,6 +32,7 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Pr
   if (status) query = query.eq("status", status);
   const from = (page - 1) * pageSize;
   const { data, count, error } = await query.range(from, from + pageSize - 1);
+  if (error && !isMissingRelation(error)) throw new Error(`Could not load campaigns: ${error.message}`);
 
   return (
     <>
@@ -42,7 +43,7 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Pr
           { name: "country", label: "Country", type: "select", options: countryOptions },
           { name: "status", label: "Status", type: "select", options: statusOptions(CAMPAIGN_STATUS_OPTIONS, "All statuses") },
         ]} />
-        <MarketerCampaignForm countries={countries ?? []} />
+        {!isMissingRelation(error) ? <MarketerCampaignForm countries={countries ?? []} /> : null}
         {isMissingRelation(error) ? <p className="rounded-md border border-paper-300 bg-white p-4 text-sm text-ink-600">{migrationMessage()}</p> : (
           <>
             <Table>

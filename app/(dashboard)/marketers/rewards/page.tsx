@@ -32,7 +32,11 @@ export default async function RewardsPage({ searchParams }: { searchParams: Prom
   if (toQ) query = query.lte("created_at", `${toQ}T23:59:59.999Z`);
   const from = (page - 1) * pageSize;
   const { data, count, error } = await query.range(from, from + pageSize - 1);
-  const { data: marketers } = data?.length ? await supabase.from("referral_marketers").select("id, profile_id, referral_code").in("id", data.map((r) => r.marketer_id)) : { data: [] };
+  if (error && !isMissingRelation(error)) throw new Error(`Could not load rewards: ${error.message}`);
+  const { data: marketers, error: marketersError } = data?.length
+    ? await supabase.from("referral_marketers").select("id, profile_id, referral_code").in("id", data.map((r) => r.marketer_id))
+    : { data: [], error: null };
+  if (marketersError && !isMissingRelation(marketersError)) throw new Error(`Could not load reward marketers: ${marketersError.message}`);
   const marketerById = new Map((marketers ?? []).map((m) => [m.id, m]));
   const profiles = await getProfileSummaries((marketers ?? []).map((m) => m.profile_id).concat((data ?? []).map((r) => r.referred_user_id).filter(Boolean) as string[]));
 
@@ -51,7 +55,7 @@ export default async function RewardsPage({ searchParams }: { searchParams: Prom
         {isMissingRelation(error) || campaigns.missing ? <p className="rounded-md border border-paper-300 bg-white p-4 text-sm text-ink-600">{migrationMessage()}</p> : (
           <>
             <Table>
-              <TableHeader><TableRow><TableHead>Reward ID</TableHead><TableHead>Marketer</TableHead><TableHead>Referred user</TableHead><TableHead>Campaign</TableHead><TableHead>Type</TableHead><TableHead>Amount</TableHead><TableHead>Status</TableHead><TableHead>Created</TableHead><TableHead>Approved</TableHead><TableHead>Paid</TableHead><TableHead>Actions</TableHead></TableRow></TableHeader>
+              <TableHeader><TableRow><TableHead>Reward ID</TableHead><TableHead>Marketer</TableHead><TableHead>Referred user</TableHead><TableHead>Campaign</TableHead><TableHead>Type</TableHead><TableHead>Amount</TableHead><TableHead>Status</TableHead><TableHead>Reason</TableHead><TableHead>Created</TableHead><TableHead>Approved</TableHead><TableHead>Paid</TableHead><TableHead>Actions</TableHead></TableRow></TableHeader>
               <TableBody>
                 {(data ?? []).map((reward) => {
                   const marketer = marketerById.get(reward.marketer_id);
@@ -63,6 +67,7 @@ export default async function RewardsPage({ searchParams }: { searchParams: Prom
                     <TableCell>{reward.reward_type}</TableCell>
                     <TableCell>{formatAmount(reward.amount, reward.currency)}</TableCell>
                     <TableCell><Badge variant={asVariant(reward.status)}>{reward.status.replaceAll("_", " ")}</Badge></TableCell>
+                    <TableCell>{reward.reason ?? "—"}</TableCell>
                     <TableCell className="text-ink-500">{formatDateTime(reward.created_at)}</TableCell>
                     <TableCell className="text-ink-500">{formatDateTime(reward.approved_at)}</TableCell>
                     <TableCell className="text-ink-500">{formatDateTime(reward.paid_at)}</TableCell>
@@ -74,7 +79,7 @@ export default async function RewardsPage({ searchParams }: { searchParams: Prom
                     ]} /></TableCell>
                   </TableRow>;
                 })}
-                {!data?.length ? <TableRow><TableCell colSpan={11} className="py-10 text-center text-sm text-ink-500">No rewards match this filter.</TableCell></TableRow> : null}
+                {!data?.length ? <TableRow><TableCell colSpan={12} className="py-10 text-center text-sm text-ink-500">No rewards match this filter.</TableCell></TableRow> : null}
               </TableBody>
             </Table>
             <Pagination page={page} pageSize={pageSize} total={count ?? 0} searchParams={params} basePath="/marketers/rewards" />

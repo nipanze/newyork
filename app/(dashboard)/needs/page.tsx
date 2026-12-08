@@ -50,16 +50,26 @@ export default async function NeedsPage({
     .single();
 
   // Metrics: Total and Active needs requests
-  const [{ count: totalNeeds }, { count: activeNeeds }] = await Promise.all([
+  const [
+    { count: totalNeeds, error: totalNeedsError },
+    { count: activeNeeds, error: activeNeedsError },
+  ] = await Promise.all([
     supabase.from("needs_requests").select("*", { count: "exact", head: true }),
     supabase.from("needs_requests").select("*", { count: "exact", head: true }).eq("status", "active"),
   ]);
+  if (totalNeedsError) throw new Error(`Could not load needs totals: ${totalNeedsError.message}`);
+  if (activeNeedsError) throw new Error(`Could not load active needs: ${activeNeedsError.message}`);
 
   // Fetch all categories dynamically from need_categories AND distinct category names from needs_requests
-  const [{ data: dbCategories }, { data: distinctNeedsCats }] = await Promise.all([
+  const [
+    { data: dbCategories, error: categoriesError },
+    { data: distinctNeedsCats, error: needsCategoriesError },
+  ] = await Promise.all([
     supabase.from("need_categories").select("slug, name, icon").order("name"),
     supabase.from("needs_requests").select("category, category_slug").limit(1000),
   ]);
+  if (categoriesError) throw new Error(`Could not load need categories: ${categoriesError.message}`);
+  if (needsCategoriesError) throw new Error(`Could not load need category values: ${needsCategoriesError.message}`);
 
   // Build a comprehensive, deduplicated category options list
   const categoryMap = new Map<string, { label: string; value: string }>();
@@ -120,19 +130,21 @@ export default async function NeedsPage({
     query = query.eq("country", countryQ.toUpperCase());
   }
 
-  const { data: needs, count } = await query.range(from, from + pageSize - 1);
+  const { data: needs, count, error: needsError } = await query.range(from, from + pageSize - 1);
+  if (needsError) throw new Error(`Could not load needs requests: ${needsError.message}`);
 
   // Resolve requester profiles safely
   const requesterIds = [
     ...new Set((needs ?? []).map((n) => n.requester_id).filter(Boolean)),
   ] as string[];
 
-  const { data: requesterProfiles } = requesterIds.length
+  const { data: requesterProfiles, error: requesterProfilesError } = requesterIds.length
     ? await supabase
         .from("profiles")
         .select("id, full_name, phone, country")
         .in("id", requesterIds)
-    : { data: [] };
+    : { data: [], error: null };
+  if (requesterProfilesError) throw new Error(`Could not load requesters: ${requesterProfilesError.message}`);
 
   const requesterById = new Map(
     (requesterProfiles ?? []).map((p) => [p.id, p])

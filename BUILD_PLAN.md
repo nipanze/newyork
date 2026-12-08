@@ -407,26 +407,26 @@ Make operational configuration safe, visible, and auditable.
 
 ### Markets
 
-- [ ] toggle lending active per country
-- [ ] toggle forex enabled per country
-- [ ] show currency and phone prefix
-- [ ] show launch/readiness status
-- [ ] show listing/user counts per market
+- [x] toggle lending active per country
+- [x] toggle forex enabled per country
+- [x] show currency and phone prefix
+- [x] show launch/readiness status
+- [x] show active listing and account counts per market
 
 ### Subscription pricing
 
-- [ ] edit Free/Lender/Pro pricing by country
-- [ ] validate currency and amount
-- [ ] show last updated timestamp
-- [ ] audit pricing changes
+- [x] edit Lender/Pro pricing by country; Free remains the no-subscription default
+- [x] validate market currency and whole-number amount
+- [x] show last updated timestamp
+- [x] audit pricing changes
 
 ### Settings
 
-- [ ] edit global settings
-- [ ] edit per-country overrides
-- [ ] type-aware controls for boolean/number/string/json
-- [ ] JSON validation before submit
-- [ ] audit setting changes
+- [x] edit global settings
+- [x] create and edit per-country overrides
+- [x] type-aware controls for boolean/number/string/json
+- [x] JSON validation before submit
+- [x] audit setting changes
 
 ### Exit criteria
 
@@ -505,8 +505,8 @@ separate from user-to-user financial activity.
 - [x] reward status filter.
 - [x] server-side pagination on list/queue pages.
 - [x] overview KPIs for marketers, referrals, rewards, campaigns, and risk.
-- [ ] richer charts for referrals/rewards over time.
-- [ ] exported analytics reports.
+- [x] monthly referrals/rewards activity chart.
+- [x] CSV exports for filtered referrals and rewards.
 
 ### Controls
 
@@ -519,10 +519,10 @@ separate from user-to-user financial activity.
 - [x] mark reward paid only with explicit verified-payout confirmation.
 - [x] move payouts through requested/review/approved/processing/paid/failed states.
 - [x] activate/pause/end/deactivate campaigns.
-- [ ] create/edit campaign forms.
-- [ ] assign/remove campaign from marketer.
-- [ ] regenerate referral code with stronger confirmation.
-- [ ] structured rejection/failure reason capture in forms.
+- [x] create/edit campaign forms.
+- [x] assign/remove campaign from marketer.
+- [x] regenerate referral code with current-code confirmation.
+- [x] structured rejection/failure reason capture in forms.
 
 ### Audit and security
 
@@ -532,6 +532,7 @@ separate from user-to-user financial activity.
 - [x] Mutations write `audit_logs` records with before/after status where available.
 - [x] Referral detail explains why a reward exists or has not been generated.
 - [x] Missing-table screens point admins to `sql/patch_marketer_department.sql`.
+- [x] Referral-code rotation uses the atomic, service-role-only function in `sql/patch_marketer_admin_ops.sql`.
 - [x] Demo marketer accounts seeded from existing `profiles` users for market-login testing.
 
 ### Exit criteria

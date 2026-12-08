@@ -70,7 +70,7 @@ export function SettingRow({
           {settingType === "boolean" ? (
             <select
               value={draft}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => { setDraft(event.target.value); setMessage(null); }}
               className="h-9 min-w-40 rounded-md border border-paper-300 bg-white px-3 text-sm text-ink-900"
             >
               <option value="true">true</option>
@@ -79,7 +79,7 @@ export function SettingRow({
           ) : settingType === "json" ? (
             <textarea
               value={draft}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => { setDraft(event.target.value); setMessage(null); }}
               rows={3}
               className="min-h-20 min-w-64 flex-1 rounded-md border border-paper-300 bg-white px-3 py-2 font-mono text-xs text-ink-900"
             />
@@ -87,7 +87,7 @@ export function SettingRow({
             <Input
               type={settingType === "number" ? "number" : "text"}
               value={draft}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => { setDraft(event.target.value); setMessage(null); }}
               className="min-w-40 font-tabular"
             />
           )}

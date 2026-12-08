@@ -61,11 +61,13 @@ export default async function LoansPage({
     let profileQuery = supabaseAdmin.from("profiles").select("id");
     if (borrowerNameQ) profileQuery = profileQuery.ilike("full_name", `%${borrowerNameQ}%`);
     if (borrowerPhoneQ) profileQuery = profileQuery.ilike("phone", `%${borrowerPhoneQ}%`);
-    const { data: matchedProfiles } = await profileQuery;
+    const { data: matchedProfiles, error: profileError } = await profileQuery;
+    if (profileError) throw new Error(`Could not search borrowers: ${profileError.message}`);
     allowedBorrowerIds = (matchedProfiles ?? []).map((p) => p.id);
     if (allowedBorrowerIds.length === 0) {
       // No matching borrowers — return empty
-      const { data: countries } = await supabase.from("countries").select("code, name").order("code");
+      const { data: countries, error: countriesError } = await supabase.from("countries").select("code, name").order("code");
+      if (countriesError) throw new Error(`Could not load markets: ${countriesError.message}`);
       const countryOptions = [
         { label: "All countries", value: "" },
         ...((countries ?? []).map((c) => ({ label: `${c.name} (${c.code})`, value: c.code }))),
@@ -97,9 +99,11 @@ export default async function LoansPage({
   if (allowedBorrowerIds) query = query.in("borrower_id", allowedBorrowerIds);
 
   const from = (page - 1) * pageSize;
-  const { data: loans, count } = await query.range(from, from + pageSize - 1);
+  const { data: loans, count, error: loansError } = await query.range(from, from + pageSize - 1);
+  if (loansError) throw new Error(`Could not load loan listings: ${loansError.message}`);
 
-  const { data: countries } = await supabase.from("countries").select("code, name").order("code");
+  const { data: countries, error: countriesError } = await supabase.from("countries").select("code, name").order("code");
+  if (countriesError) throw new Error(`Could not load markets: ${countriesError.message}`);
   const countryOptions = [
     { label: "All countries", value: "" },
     ...((countries ?? []).map((c) => ({ label: `${c.name} (${c.code})`, value: c.code }))),
@@ -107,9 +111,10 @@ export default async function LoansPage({
 
   // Resolve borrower names for display
   const borrowerIds = [...new Set((loans ?? []).map((l) => l.borrower_id))];
-  const { data: borrowerProfiles } = borrowerIds.length
+  const { data: borrowerProfiles, error: borrowerProfilesError } = borrowerIds.length
     ? await supabase.from("profiles").select("id, full_name, phone").in("id", borrowerIds)
-    : { data: [] };
+    : { data: [], error: null };
+  if (borrowerProfilesError) throw new Error(`Could not load borrower names: ${borrowerProfilesError.message}`);
   const borrowerById = new Map((borrowerProfiles ?? []).map((p) => [p.id, p]));
 
   return (
@@ -155,7 +160,7 @@ export default async function LoansPage({
                   </TableCell>
                   <TableCell>{loan.number_of_offers}</TableCell>
                   <TableCell>
-                    <Badge variant={STATUS_VARIANT[loan.status as LoanStatus]}>{loan.status}</Badge>
+                    <Badge variant={STATUS_VARIANT[loan.status as LoanStatus] ?? "neutral"}>{loan.status}</Badge>
                   </TableCell>
                   <TableCell className="text-ink-500">{formatDate(loan.listed_at)}</TableCell>
                   <TableCell className="text-right">

@@ -159,6 +159,10 @@ message if `forex_requests` is not present yet. The Marketer department displays
 message until `sql/patch_marketer_department.sql` is applied. Apply the relevant SQL patches in
 `sql/` as stages are enabled.
 
+Referral-code regeneration also requires applying `sql/patch_marketer_admin_ops.sql` after the
+Marketer department patch. This adds an atomic service-role-only database function to update both
+the marketer and profile referral codes together.
+
 ## Demo Marketer Accounts
 
 `sql/patch_marketer_department.sql` turns existing seeded accounts into marketers for testing.

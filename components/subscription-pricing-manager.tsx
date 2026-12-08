@@ -9,10 +9,6 @@ import { Badge } from "@/components/ui/badge";
 import { Country, SubscriptionPrice } from "@/lib/types";
 import { formatDateTime } from "@/lib/utils";
 
-interface MarketPricingRowProps {
-  country: Country;
-}
-
 export function SubscriptionPricingManager({
   countries,
   initialPrices,
@@ -31,7 +27,8 @@ export function SubscriptionPricingManager({
     for (const p of initialPrices) {
       if (!map[p.country_code]) map[p.country_code] = {};
       map[p.country_code][p.plan] = p.price_amount;
-      map[p.country_code][`${p.plan}UpdatedAt`] = p.updated_at;
+      if (p.plan === "lender") map[p.country_code].lenderUpdatedAt = p.updated_at;
+      else map[p.country_code].proUpdatedAt = p.updated_at;
     }
     return map;
   });
@@ -107,7 +104,7 @@ export function SubscriptionPricingManager({
                   [c.code]: {
                     ...prev[c.code],
                     [plan]: newPrice,
-                    [`${plan}UpdatedAt`]: updatedAt,
+                    [plan === "lender" ? "lenderUpdatedAt" : "proUpdatedAt"]: updatedAt,
                   },
                 }));
               }}

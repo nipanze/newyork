@@ -13,8 +13,11 @@ export default async function LoanDetailPage({ params }: { params: Promise<{ id:
   const { id } = await params;
   const supabase = await createClient();
 
-  const [{ data: loan }, { data: offers }] = await Promise.all([
-    supabase.from("loan_requests").select("*").eq("id", id).single(),
+  const [
+    { data: loan, error: loanError },
+    { data: offers, error: offersError },
+  ] = await Promise.all([
+    supabase.from("loan_requests").select("*").eq("id", id).maybeSingle(),
     supabase
       .from("loan_offers")
       .select("id, lender_id, offer_amount, interest_rate_pct, status, offered_at")
@@ -22,13 +25,16 @@ export default async function LoanDetailPage({ params }: { params: Promise<{ id:
       .order("offered_at", { ascending: false }),
   ]);
 
+  if (loanError) throw new Error(`Could not load loan listing: ${loanError.message}`);
+  if (offersError) throw new Error(`Could not load loan offers: ${offersError.message}`);
   if (!loan) notFound();
 
-  const { data: borrower } = await supabase
+  const { data: borrower, error: borrowerError } = await supabase
     .from("profiles")
     .select("id, full_name, country")
     .eq("id", loan.borrower_id)
-    .single();
+    .maybeSingle();
+  if (borrowerError) throw new Error(`Could not load borrower profile: ${borrowerError.message}`);
 
   return (
     <>

@@ -21,6 +21,7 @@ import {
   Layers,
 } from "lucide-react";
 import Link from "next/link";
+import { fetchAllPages } from "@/lib/admin/fetch-all-pages";
 
 export const dynamic = "force-dynamic";
 
@@ -46,6 +47,7 @@ export default async function DashboardOverviewPage({
   const {
     data: { user },
   } = await supabase.auth.getUser();
+  if (!user) throw new Error("Could not identify the signed-in admin.");
 
   const applyDateRange = <T extends any>(query: T, column: string) => {
     let scoped = query as any;
@@ -118,26 +120,26 @@ export default async function DashboardOverviewPage({
   auditQuery = applyDateRange(auditQuery, "created_at");
 
   const [
-    { count: userCount },
-    { count: activeUserCount },
-    { count: suspendedUserCount },
-    { count: activeLoanCount },
-    { count: pendingKycCount },
-    { count: approvedKycCount },
-    { count: activeCountryCount },
-    { count: forexCountryCount },
-    { data: recentLoans },
-    { data: latestUsers },
-    { data: latestKyc },
-    { data: auditLogs },
-    { data: countries },
-    { data: subscriptions },
-    { data: profile },
-    { data: allCountriesRaw },
-    { count: activeNeedsCount },
-    { count: pendingEvidenceCount },
-    { count: pendingCompanyCount },
-    { count: totalCapabilitiesCount },
+    { count: userCount, error: accountCountError },
+    { count: activeUserCount, error: activeAccountError },
+    { count: suspendedUserCount, error: suspendedAccountError },
+    { count: activeLoanCount, error: activeLoanError },
+    { count: pendingKycCount, error: pendingKycError },
+    { count: approvedKycCount, error: approvedKycError },
+    { count: activeCountryCount, error: activeCountryError },
+    { count: forexCountryCount, error: forexCountryError },
+    { data: recentLoans, error: recentLoansError },
+    { data: latestUsers, error: latestUsersError },
+    { data: latestKyc, error: latestKycError },
+    { data: auditLogs, error: auditError },
+    { data: countries, error: countriesError },
+    { data: subscriptions, error: subscriptionsError },
+    { data: profile, error: profileError },
+    { data: allCountriesRaw, error: allCountriesError },
+    { count: activeNeedsCount, error: activeNeedsError },
+    { count: pendingEvidenceCount, error: pendingEvidenceError },
+    { count: pendingCompanyCount, error: pendingCompanyError },
+    { count: totalCapabilitiesCount, error: capabilitiesError },
   ] = await Promise.all([
     totalAccountsQuery,
     activeAccountsQuery,
@@ -164,8 +166,35 @@ export default async function DashboardOverviewPage({
     supabase.from("provider_capabilities").select("user_id", { count: "exact", head: true }),
   ]);
 
+  const queryError = [
+    accountCountError,
+    activeAccountError,
+    suspendedAccountError,
+    activeLoanError,
+    pendingKycError,
+    approvedKycError,
+    activeCountryError,
+    forexCountryError,
+    recentLoansError,
+    latestUsersError,
+    latestKycError,
+    auditError,
+    countriesError,
+    subscriptionsError,
+    profileError,
+    allCountriesError,
+    activeNeedsError,
+    pendingEvidenceError,
+    pendingCompanyError,
+    capabilitiesError,
+  ].find(Boolean);
+  if (queryError) throw new Error(`Could not load dashboard data: ${queryError.message}`);
+
+  const showLoans = !module || module === "loans";
+  const showForex = !module || module === "forex";
+  const showNeeds = !module || module === "needs";
   const forexRequests =
-    module === "loans"
+    !showForex
       ? { count: 0, data: [] as any[] }
       : await getForexOverview(supabase, { country, fromDate, toDate });
   const marketerStats = await getMarketerDashboardStats(supabase, { country });
@@ -183,21 +212,20 @@ export default async function DashboardOverviewPage({
     { label: "All countries", value: "" },
     ...((countries ?? []).map((c) => ({ label: `${c.name} (${c.code})`, value: c.code })) ?? []),
   ];
-  const showLoans = module !== "forex";
-  const showForex = module !== "loans";
-
   // Markets needing attention: inactive countries that still have active loan listings
   const allCountriesData = allCountriesRaw ?? [];
   const inactiveCountryCodes = new Set(allCountriesData.filter((c: any) => !c.is_active).map((c: any) => c.code));
-  const { data: activeLoansPerCountry } = await supabase
-    .from("loan_requests")
-    .select("country")
-    .eq("status", "active");
-  const loansInInactiveMarkets = (activeLoansPerCountry ?? []).filter((l) =>
+  const activeLoansPerCountry = await fetchAllPages<{ country: string }>((start, end) =>
+    supabase.from("loan_requests").select("country").eq("status", "active").range(start, end)
+  );
+  const loansInInactiveMarkets = activeLoansPerCountry.filter((l) =>
     inactiveCountryCodes.has(l.country)
   );
   const marketsNeedingAttention = allCountriesData.filter(
-    (c: any) => !c.is_active && loansInInactiveMarkets.some((l) => l.country === c.code)
+    (c: any) =>
+      !c.is_active &&
+      (!country || c.code === country) &&
+      loansInInactiveMarkets.some((l) => l.country === c.code)
   );
 
   return (
@@ -233,7 +261,7 @@ export default async function DashboardOverviewPage({
           <StatCard label="Total accounts" value={userCount ?? 0} icon={Users} />
           <StatCard label="Active accounts" value={activeUserCount ?? 0} icon={BadgeCheck} tone="confirm" />
           <StatCard label="Suspended accounts" value={suspendedUserCount ?? 0} icon={UserX} tone={suspendedUserCount ? "alert" : "neutral"} />
-          <StatCard label="Active loan listings" value={activeLoanCount ?? 0} icon={HandCoins} />
+          {showLoans ? <StatCard label="Active loan listings" value={activeLoanCount ?? 0} icon={HandCoins} /> : null}
           <StatCard
             label="KYC pending review"
             value={pendingKycCount ?? 0}
@@ -242,18 +270,20 @@ export default async function DashboardOverviewPage({
             hint={pendingKycCount ? "Needs attention" : "All caught up"}
           />
           <StatCard label="KYC approved" value={approvedKycCount ?? 0} icon={ShieldCheck} tone="confirm" />
-          <StatCard label="Active forex requests" value={forexRequests.count} icon={ArrowLeftRight} />
-          <StatCard label="Active needs requests" value={activeNeedsCount ?? 0} icon={Layers} tone="confirm" />
-          <StatCard
-            label="Pending verifications"
-            value={(pendingEvidenceCount ?? 0) + (pendingCompanyCount ?? 0)}
-            icon={BadgeCheck}
-            tone={(pendingEvidenceCount ?? 0) + (pendingCompanyCount ?? 0) > 0 ? "signal" : "neutral"}
-            hint={(pendingEvidenceCount ?? 0) + (pendingCompanyCount ?? 0) > 0 ? "Review evidence" : "All verified"}
-          />
-          <StatCard label="Total capabilities" value={totalCapabilitiesCount ?? 0} icon={Briefcase} />
+          {showForex ? <StatCard label="Active forex requests" value={forexRequests.count} icon={ArrowLeftRight} /> : null}
+          {showNeeds ? <StatCard label="Active needs requests" value={activeNeedsCount ?? 0} icon={Layers} tone="confirm" /> : null}
+          {showNeeds ? (
+            <StatCard
+              label="Pending verifications"
+              value={(pendingEvidenceCount ?? 0) + (pendingCompanyCount ?? 0)}
+              icon={BadgeCheck}
+              tone={(pendingEvidenceCount ?? 0) + (pendingCompanyCount ?? 0) > 0 ? "signal" : "neutral"}
+              hint={(pendingEvidenceCount ?? 0) + (pendingCompanyCount ?? 0) > 0 ? "Review evidence" : "All verified"}
+            />
+          ) : null}
+          {showNeeds ? <StatCard label="Total capabilities" value={totalCapabilitiesCount ?? 0} icon={Briefcase} /> : null}
           <StatCard label="Active markets" value={activeCountryCount ?? 0} icon={Globe2} />
-          <StatCard label="Forex markets" value={forexCountryCount ?? 0} icon={Globe2} />
+          {showForex ? <StatCard label="Forex markets" value={forexCountryCount ?? 0} icon={Globe2} /> : null}
           <StatCard label="Active marketers" value={marketerStats.activeMarketers} icon={Megaphone} />
           <StatCard label="Referrals this month" value={marketerStats.referralsThisMonth} icon={Users} />
           <StatCard label="Qualified referrals" value={marketerStats.qualifiedThisMonth} icon={BadgeCheck} tone="confirm" />
@@ -466,9 +496,8 @@ async function getForexOverview(
     dataQuery,
   ]);
 
-  if (countError || dataError) {
-    return { count: 0, data: [] as any[] };
-  }
+  if (countError) throw new Error(`Could not load forex request count: ${countError.message}`);
+  if (dataError) throw new Error(`Could not load recent forex requests: ${dataError.message}`);
 
   return { count: count ?? 0, data: data ?? [] };
 }
@@ -500,11 +529,17 @@ async function getMarketerDashboardStats(
       .in("status", ["requested", "under_review", "approved", "processing"]),
   ]);
 
+  const error = activeMarketers.error ??
+    referralsThisMonth.error ??
+    qualifiedThisMonth.error ??
+    pendingPayouts.error;
+  if (error) throw new Error(`Could not load marketer dashboard metrics: ${error.message}`);
+
   return {
-    activeMarketers: activeMarketers.error ? 0 : activeMarketers.count ?? 0,
-    referralsThisMonth: referralsThisMonth.error ? 0 : referralsThisMonth.count ?? 0,
-    qualifiedThisMonth: qualifiedThisMonth.error ? 0 : qualifiedThisMonth.count ?? 0,
-    pendingPayouts: pendingPayouts.error ? 0 : pendingPayouts.count ?? 0,
+    activeMarketers: activeMarketers.count ?? 0,
+    referralsThisMonth: referralsThisMonth.count ?? 0,
+    qualifiedThisMonth: qualifiedThisMonth.count ?? 0,
+    pendingPayouts: pendingPayouts.count ?? 0,
   };
 }
 

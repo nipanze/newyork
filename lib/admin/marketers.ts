@@ -12,7 +12,8 @@ export type SelectOption = { label: string; value: string };
 
 export async function getCountryOptions() {
   const supabase = createAdminClient();
-  const { data } = await supabase.from("countries").select("code, name").order("code");
+  const { data, error } = await supabase.from("countries").select("code, name").order("code");
+  if (error) throw new Error(`Could not load market options: ${error.message}`);
   return [
     { label: "All countries", value: "" },
     ...((data ?? []).map((c) => ({ label: `${c.name} (${c.code})`, value: c.code })) ?? []),
@@ -22,7 +23,10 @@ export async function getCountryOptions() {
 export async function getCampaignOptions() {
   const supabase = createAdminClient();
   const { data, error } = await supabase.from("referral_campaigns").select("id, name").order("name");
-  if (error) return { missing: isMissingRelation(error), options: [{ label: "All campaigns", value: "" }] };
+  if (error) {
+    if (isMissingRelation(error)) return { missing: true, options: [{ label: "All campaigns", value: "" }] };
+    throw new Error(`Could not load campaigns: ${error.message}`);
+  }
   return {
     missing: false,
     options: [{ label: "All campaigns", value: "" }, ...((data ?? []).map((c) => ({ label: c.name, value: c.id })) ?? [])],
@@ -61,10 +65,11 @@ export async function getProfileSummaries(ids: string[]) {
   const uniqueIds = [...new Set(ids.filter(Boolean))];
   if (!uniqueIds.length) return new Map<string, any>();
   const supabase = createAdminClient();
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("profiles")
     .select("id, full_name, phone, country, account_status, is_admin")
     .in("id", uniqueIds);
+  if (error) throw new Error(`Could not load marketer profiles: ${error.message}`);
   const emailById = await getAuthEmails(uniqueIds);
   return new Map(
     (data ?? []).map((profile) => [
@@ -82,7 +87,10 @@ export async function getAuthEmails(ids: string[]) {
   const emailById = new Map<string, string | null>();
   await Promise.all(
     [...new Set(ids.filter(Boolean))].map(async (id) => {
-      const { data } = await supabase.auth.admin.getUserById(id);
+      const { data, error } = await supabase.auth.admin.getUserById(id);
+      if (error && error.status !== 404) {
+        throw new Error(`Could not load account email: ${error.message}`);
+      }
       emailById.set(id, data.user?.email ?? null);
     })
   );
@@ -94,17 +102,18 @@ export async function getMatchingProfileIds(term: string) {
   if (!value) return null;
 
   const supabase = createAdminClient();
-  const { data: profiles } = await supabase
-    .from("profiles")
-    .select("id")
-    .or(`full_name.ilike.%${escapeIlike(value)}%,phone.ilike.%${escapeIlike(value)}%`);
-
-  const matched = new Set((profiles ?? []).map((p) => p.id));
+  const [nameMatches, phoneMatches] = await Promise.all([
+    supabase.from("profiles").select("id").ilike("full_name", `%${escapeIlike(value)}%`),
+    supabase.from("profiles").select("id").ilike("phone", `%${escapeIlike(value)}%`),
+  ]);
+  if (nameMatches.error) throw new Error(`Could not search marketer names: ${nameMatches.error.message}`);
+  if (phoneMatches.error) throw new Error(`Could not search marketer phone numbers: ${phoneMatches.error.message}`);
+  const matched = new Set([...(nameMatches.data ?? []), ...(phoneMatches.data ?? [])].map((p) => p.id));
   if (value.includes("@")) {
     let page = 1;
     while (page <= 20) {
       const { data, error } = await supabase.auth.admin.listUsers({ page, perPage: 1000 });
-      if (error) break;
+      if (error) throw new Error(`Could not search account emails: ${error.message}`);
       for (const user of data.users ?? []) {
         if (user.email?.toLowerCase().includes(value.toLowerCase())) matched.add(user.id);
       }
@@ -117,7 +126,7 @@ export async function getMatchingProfileIds(term: string) {
 }
 
 export function escapeIlike(value: string) {
-  return value.replaceAll("%", "\\%").replaceAll("_", "\\_").trim();
+  return value.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_").trim();
 }
 
 export function asVariant(status: string): "confirm" | "signal" | "alert" | "neutral" {

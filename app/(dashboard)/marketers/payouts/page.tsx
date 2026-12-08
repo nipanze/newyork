@@ -23,7 +23,11 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
   if (status) query = query.eq("status", status);
   const from = (page - 1) * pageSize;
   const { data, count, error } = await query.range(from, from + pageSize - 1);
-  const { data: marketers } = data?.length ? await supabase.from("referral_marketers").select("id, profile_id, referral_code").in("id", data.map((p) => p.marketer_id)) : { data: [] };
+  if (error && !isMissingRelation(error)) throw new Error(`Could not load payouts: ${error.message}`);
+  const { data: marketers, error: marketersError } = data?.length
+    ? await supabase.from("referral_marketers").select("id, profile_id, referral_code").in("id", data.map((p) => p.marketer_id))
+    : { data: [], error: null };
+  if (marketersError && !isMissingRelation(marketersError)) throw new Error(`Could not load payout marketers: ${marketersError.message}`);
   const marketerById = new Map((marketers ?? []).map((m) => [m.id, m]));
   const profiles = await getProfileSummaries((marketers ?? []).map((m) => m.profile_id));
 

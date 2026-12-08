@@ -36,6 +36,7 @@ export default async function ReferralsPage({ searchParams }: { searchParams: Pr
   if (toQ) query = query.lte("created_at", `${toQ}T23:59:59.999Z`);
   const from = (page - 1) * pageSize;
   const { data, count, error } = await query.range(from, from + pageSize - 1);
+  if (error && !isMissingRelation(error)) throw new Error(`Could not load referrals: ${error.message}`);
 
   const profiles = await getProfileSummaries([...(data ?? []).map((r) => r.referrer_id), ...(data ?? []).map((r) => r.referred_user_id).filter(Boolean) as string[]]);
 

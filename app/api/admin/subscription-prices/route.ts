@@ -49,7 +49,9 @@ export async function PATCH(request: Request) {
   };
 
   if (
-    !country_code ||
+    typeof country_code !== "string" ||
+    !country_code.trim() ||
+    (currency_code !== undefined && typeof currency_code !== "string") ||
     (plan !== "lender" && plan !== "pro") ||
     typeof price_amount !== "number" ||
     !Number.isSafeInteger(price_amount) ||
@@ -62,7 +64,7 @@ export async function PATCH(request: Request) {
     );
   }
 
-  const uppercaseCountry = country_code.toUpperCase();
+  const uppercaseCountry = country_code.trim().toUpperCase();
   const supabaseAdmin = createAdminClient();
 
   const { data: country, error: countryError } = await supabaseAdmin

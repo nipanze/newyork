@@ -13,8 +13,11 @@ export default async function ForexDetailPage({ params }: { params: Promise<{ id
   const { id } = await params;
   const supabase = await createClient();
 
-  const [{ data: request }, { data: offers }] = await Promise.all([
-    (supabase as any).from("forex_requests").select("*").eq("id", id).single(),
+  const [
+    { data: request, error: requestError },
+    { data: offers, error: offersError },
+  ] = await Promise.all([
+    (supabase as any).from("forex_requests").select("*").eq("id", id).maybeSingle(),
     (supabase as any)
       .from("forex_offers")
       .select("*")
@@ -22,16 +25,19 @@ export default async function ForexDetailPage({ params }: { params: Promise<{ id
       .order("offered_at", { ascending: false }),
   ]);
 
+  if (requestError) throw new Error(`Could not load forex request: ${requestError.message}`);
+  if (offersError) throw new Error(`Could not load forex offers: ${offersError.message}`);
   if (!request) notFound();
 
   const requesterId = request.requester_id;
-  const { data: owner } = requesterId
+  const { data: owner, error: ownerError } = requesterId
     ? await (supabase as any)
         .from("profiles")
         .select("id, full_name, country")
         .eq("id", requesterId)
-        .single()
-    : { data: null };
+        .maybeSingle()
+    : { data: null, error: null };
+  if (ownerError) throw new Error(`Could not load requester profile: ${ownerError.message}`);
 
   const fromCurr = request.currency_held ?? "—";
   const toCurr = request.currency_needed ?? "—";

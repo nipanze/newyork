@@ -30,6 +30,15 @@ export async function POST(request: Request) {
   }
 
   const supabaseAdmin = createAdminClient();
+  const countryCode = country.toUpperCase();
+  const { data: market, error: marketError } = await supabaseAdmin
+    .from("countries")
+    .select("code")
+    .eq("code", countryCode)
+    .maybeSingle();
+  if (marketError) return NextResponse.json({ error: marketError.message }, { status: 500 });
+  if (!market) return NextResponse.json({ error: "Market not found." }, { status: 404 });
+
   const { data: baseSetting, error: baseError } = await supabaseAdmin
     .from("system_settings")
     .select("setting_key, setting_type, setting_value")
@@ -46,7 +55,7 @@ export async function POST(request: Request) {
     .from("system_settings")
     .select("setting_id")
     .eq("setting_key", setting_key)
-    .eq("country", country)
+    .eq("country", countryCode)
     .maybeSingle();
   if (existingError) return NextResponse.json({ error: existingError.message }, { status: 500 });
   if (existing) {
@@ -60,7 +69,7 @@ export async function POST(request: Request) {
     .from("system_settings")
     .insert({
       setting_key,
-      country,
+      country: countryCode,
       setting_value,
       setting_type: baseSetting.setting_type,
     })
@@ -75,7 +84,7 @@ export async function POST(request: Request) {
     entity_id: created.setting_id,
     action: "dashboard_create_setting_override",
     old_values: { setting_value: baseSetting.setting_value },
-    new_values: { setting_key, country, setting_value },
+    new_values: { setting_key, country: countryCode, setting_value },
   });
   if (auditError) return NextResponse.json({ error: auditError.message }, { status: 500 });
 

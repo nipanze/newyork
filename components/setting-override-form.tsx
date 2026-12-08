@@ -102,7 +102,7 @@ export function SettingOverrideForm({
         {selected?.setting_type === "boolean" ? (
           <select
             value={value}
-            onChange={(event) => setValue(event.target.value)}
+            onChange={(event) => { setValue(event.target.value); setMessage(null); }}
             className="h-9 rounded-md border border-paper-300 bg-white px-3 text-sm"
           >
             <option value="true">true</option>
@@ -111,7 +111,7 @@ export function SettingOverrideForm({
         ) : selected?.setting_type === "json" ? (
           <textarea
             value={value}
-            onChange={(event) => setValue(event.target.value)}
+            onChange={(event) => { setValue(event.target.value); setMessage(null); }}
             rows={2}
             className="rounded-md border border-paper-300 bg-white px-3 py-2 font-mono text-xs"
           />
@@ -119,7 +119,7 @@ export function SettingOverrideForm({
           <input
             type={selected?.setting_type === "number" ? "number" : "text"}
             value={value}
-            onChange={(event) => setValue(event.target.value)}
+            onChange={(event) => { setValue(event.target.value); setMessage(null); }}
             className="h-9 rounded-md border border-paper-300 bg-white px-3 text-sm"
           />
         )}

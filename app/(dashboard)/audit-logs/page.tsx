@@ -41,7 +41,7 @@ export default async function AuditLogsPage({
 
   let query = supabase
     .from("audit_logs")
-    .select("id, user_id, event_type, entity_type, entity_id, action, description, created_at", {
+    .select("id, user_id, event_type, entity_type, entity_id, action, description, old_values, new_values, created_at", {
       count: "exact",
     })
     .order("created_at", { ascending: false });
@@ -57,13 +57,15 @@ export default async function AuditLogsPage({
   }
 
   const from = (page - 1) * pageSize;
-  const { data: logs, count } = await query.range(from, from + pageSize - 1);
+  const { data: logs, count, error } = await query.range(from, from + pageSize - 1);
+  if (error) throw new Error(`Could not load audit events: ${error.message}`);
 
   // Resolve actor user names
   const actorIds = [...new Set((logs ?? []).map((l) => l.user_id).filter(Boolean))] as string[];
-  const { data: actorProfiles } = actorIds.length
+  const { data: actorProfiles, error: actorError } = actorIds.length
     ? await supabase.from("profiles").select("id, full_name").in("id", actorIds)
-    : { data: [] };
+    : { data: [], error: null };
+  if (actorError) throw new Error(`Could not load audit actors: ${actorError.message}`);
   const actorById = new Map((actorProfiles ?? []).map((p) => [p.id, p]));
 
   return (
@@ -148,6 +150,19 @@ export default async function AuditLogsPage({
                   <TableCell className="text-ink-500">
                     <p>{log.action ?? "—"}</p>
                     {log.description && <p className="text-xs text-ink-500">{log.description}</p>}
+                    {log.old_values || log.new_values ? (
+                      <details className="mt-1 text-xs">
+                        <summary className="cursor-pointer text-ink-700">Change details</summary>
+                        <div className="mt-2 grid gap-2 md:grid-cols-2">
+                          {log.old_values ? (
+                            <pre className="max-w-72 overflow-x-auto whitespace-pre-wrap rounded bg-paper-100 p-2">Before: {JSON.stringify(log.old_values, null, 2)}</pre>
+                          ) : null}
+                          {log.new_values ? (
+                            <pre className="max-w-72 overflow-x-auto whitespace-pre-wrap rounded bg-paper-100 p-2">After: {JSON.stringify(log.new_values, null, 2)}</pre>
+                          ) : null}
+                        </div>
+                      </details>
+                    ) : null}
                   </TableCell>
                   <TableCell className="text-ink-500">{formatDateTime(log.created_at)}</TableCell>
                 </TableRow>
