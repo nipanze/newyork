@@ -19,8 +19,16 @@ export const dynamic = "force-dynamic";
 const STATUS_VARIANT: Record<string, "confirm" | "signal" | "alert" | "neutral"> = {
   active: "confirm",
   matched: "signal",
+  contracted: "signal",
+  completed: "confirm",
   expired: "neutral",
   cancelled: "alert",
+};
+
+const TYPE_LABEL: Record<string, { label: string; variant: "confirm" | "signal" | "alert" | "neutral" }> = {
+  loan: { label: "Loan", variant: "signal" },
+  forex: { label: "Forex", variant: "confirm" },
+  general: { label: "General", variant: "neutral" },
 };
 
 export default async function NeedsPage({
@@ -35,6 +43,7 @@ export default async function NeedsPage({
   const from = (page - 1) * pageSize;
 
   const queryQ = getParam(params, "query");
+  const typeQ = getParam(params, "type");
   const categoryQ = getParam(params, "category");
   const statusQ = getParam(params, "status");
   const countryQ = getParam(params, "country");
@@ -100,42 +109,87 @@ export default async function NeedsPage({
     ...Array.from(categoryMap.values()).sort((a, b) => a.label.localeCompare(b.label)),
   ];
 
-  // Base query without embedded profiles to ensure schema-cache compatibility
-  let query = supabase
-    .from("needs_requests")
-    .select(
-      `
+  const buildNeedsQuery = (includeRequestType: boolean) => {
+    const selectCols = includeRequestType
+      ? `
+      request_id, request_type, title, specification, category, category_slug, budget, currency,
+      location, country, urgency, status, number_of_offers, listed_at, requester_id
+    `
+      : `
       request_id, title, specification, category, category_slug, budget, currency,
       location, country, urgency, status, number_of_offers, listed_at, requester_id
-    `,
-      { count: "exact" }
-    )
-    .order("listed_at", { ascending: false });
+    `;
 
-  if (queryQ) {
-    query = query.or(`title.ilike.%${queryQ}%,specification.ilike.%${queryQ}%`);
+    let q = (supabase as any)
+      .from("needs_requests")
+      .select(selectCols, { count: "exact" })
+      .order("listed_at", { ascending: false });
+
+    if (queryQ) {
+      q = q.or(`title.ilike.%${queryQ}%,specification.ilike.%${queryQ}%`);
+    }
+
+    if (includeRequestType && typeQ) {
+      q = q.eq("request_type", typeQ);
+    }
+
+    if (categoryQ) {
+      q = q.or(
+        `category_slug.eq.${categoryQ},category.eq.${categoryQ},category.ilike.%${categoryQ}%`
+      );
+    }
+
+    if (statusQ) {
+      q = q.eq("status", statusQ);
+    }
+
+    if (countryQ) {
+      q = q.eq("country", countryQ.toUpperCase());
+    }
+
+    return q;
+  };
+
+  let missingUnificationPatch = false;
+  let { data: needs, count, error: needsError } = await buildNeedsQuery(true).range(
+    from,
+    from + pageSize - 1
+  );
+
+  if (
+    needsError &&
+    (needsError.code === "42703" || /request_type/i.test(needsError.message ?? ""))
+  ) {
+    missingUnificationPatch = true;
+    const fallback = await buildNeedsQuery(false).range(from, from + pageSize - 1);
+    needs = fallback.data;
+    count = fallback.count;
+    needsError = fallback.error;
   }
 
-  if (categoryQ) {
-    query = query.or(
-      `category_slug.eq.${categoryQ},category.eq.${categoryQ},category.ilike.%${categoryQ}%`
-    );
-  }
-
-  if (statusQ) {
-    query = query.eq("status", statusQ);
-  }
-
-  if (countryQ) {
-    query = query.eq("country", countryQ.toUpperCase());
-  }
-
-  const { data: needs, count, error: needsError } = await query.range(from, from + pageSize - 1);
   if (needsError) throw new Error(`Could not load needs requests: ${needsError.message}`);
 
   // Resolve requester profiles safely
+  const typedNeeds = (needs ?? []) as Array<{
+    request_id: string;
+    request_type?: string | null;
+    title: string;
+    specification: string;
+    category: string;
+    category_slug: string | null;
+    budget: number;
+    currency: string;
+    location: string;
+    country: string;
+    urgency: string;
+    status: string;
+    number_of_offers: number | null;
+    listed_at: string;
+    requester_id: string | null;
+  }>;
+
   const requesterIds = [
-    ...new Set((needs ?? []).map((n) => n.requester_id).filter(Boolean)),
+    ...new Set(typedNeeds.map((n) => n.requester_id).filter(Boolean)),
   ] as string[];
 
   const { data: requesterProfiles, error: requesterProfilesError } = requesterIds.length
@@ -154,9 +208,19 @@ export default async function NeedsPage({
     <div className="flex-1 space-y-6 p-6">
       <Header
         title="Requests"
-        description="Monitor user requests across all categories, competing offers, and reveals."
+        description="Monitor user requests across all categories — including Loans and Financing and Forex and Money Services."
         adminName={adminProfile?.full_name}
       />
+
+      {missingUnificationPatch && (
+        <div
+          role="alert"
+          className="rounded-md border border-amber-signal/40 bg-amber-signal/10 px-4 py-2.5 text-xs text-ink-900"
+        >
+          Apply <code>sql/patch_unify_loans_forex_under_needs.sql</code> to include{" "}
+          <strong>Loans</strong> and <strong>Forex</strong> inside unified Requests.
+        </div>
+      )}
 
       {/* Metrics */}
       <div className="grid gap-4 md:grid-cols-3">
@@ -190,6 +254,17 @@ export default async function NeedsPage({
               label: "Search requests",
               type: "text",
               placeholder: "Title or specs...",
+            },
+            {
+              name: "type",
+              label: "Type",
+              type: "select",
+              options: [
+                { label: "All Types", value: "" },
+                { label: "Loans", value: "loan" },
+                { label: "Forex", value: "forex" },
+                { label: "General", value: "general" },
+              ],
             },
             {
               name: "category",
@@ -237,26 +312,34 @@ export default async function NeedsPage({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {!needs?.length ? (
+              {!typedNeeds.length ? (
                 <TableRow>
                   <TableCell colSpan={10} className="py-8 text-center text-sm text-ink-500">
                     No needs requests found matching your filters.
                   </TableCell>
                 </TableRow>
               ) : (
-                needs.map((item) => {
+                typedNeeds.map((item) => {
                   const requester = item.requester_id
                     ? requesterById.get(item.requester_id)
                     : null;
+                  const typeMeta = TYPE_LABEL[item.request_type ?? "general"] ?? TYPE_LABEL.general;
                   return (
                     <TableRow key={item.request_id}>
                       <TableCell className="max-w-[220px]">
-                        <Link
-                          href={`/needs/${item.request_id}`}
-                          className="font-medium text-ink-900 hover:underline line-clamp-1"
-                        >
-                          {item.title}
-                        </Link>
+                        <div className="flex items-center gap-1.5">
+                          {item.request_type && item.request_type !== "general" && (
+                            <Badge variant={typeMeta.variant} className="shrink-0 text-[10px] px-1.5 py-0">
+                              {typeMeta.label}
+                            </Badge>
+                          )}
+                          <Link
+                            href={`/needs/${item.request_id}`}
+                            className="font-medium text-ink-900 hover:underline line-clamp-1"
+                          >
+                            {item.title}
+                          </Link>
+                        </div>
                         <p className="text-xs text-ink-500 line-clamp-1">{item.specification}</p>
                       </TableCell>
                       <TableCell>

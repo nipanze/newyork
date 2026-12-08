@@ -109,6 +109,18 @@ export default async function NeedDetailPage({
   if (partyProfilesError) throw new Error(`Could not load reveal participants: ${partyProfilesError.message}`);
 
   const partyById = new Map((partyProfiles ?? []).map((p) => [p.id, p]));
+  const needRecord = need as typeof need & {
+    request_type?: string | null;
+    details?: Record<string, unknown> | null;
+  };
+  const details = needRecord.details ?? {};
+  const requestType =
+    needRecord.request_type ??
+    (details.source_table === "loan_requests"
+      ? "loan"
+      : details.source_table === "forex_requests"
+        ? "forex"
+        : "general");
 
   return (
     <div className="flex-1 space-y-6 p-6">
@@ -124,10 +136,28 @@ export default async function NeedDetailPage({
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <Header
           title={need.title}
-          description={`Need ID: ${need.request_id} · Listed: ${formatDateTime(need.listed_at)}`}
+          description={`Request ID: ${need.request_id} · Listed: ${formatDateTime(need.listed_at)}`}
           adminName={adminProfile?.full_name}
         />
-        <NeedModerationActions needId={need.request_id} currentStatus={need.status} />
+        <div className="flex flex-wrap items-center gap-2">
+          {requestType === "loan" && (
+            <Link
+              href={`/loans/${need.request_id}`}
+              className="rounded-md border border-paper-300 bg-paper-50 px-3 py-1.5 text-xs font-medium text-ink-900 hover:bg-paper-100"
+            >
+              Open Loan offers &amp; agreements →
+            </Link>
+          )}
+          {requestType === "forex" && (
+            <Link
+              href={`/forex/${need.request_id}`}
+              className="rounded-md border border-paper-300 bg-paper-50 px-3 py-1.5 text-xs font-medium text-ink-900 hover:bg-paper-100"
+            >
+              Open Forex offers &amp; agreements →
+            </Link>
+          )}
+          <NeedModerationActions needId={need.request_id} currentStatus={need.status} />
+        </div>
       </div>
 
       {/* Overview Cards */}
@@ -214,6 +244,70 @@ export default async function NeedDetailPage({
                 </span>
               </div>
             </div>
+
+            {requestType === "loan" && (
+              <div className="rounded-md border border-paper-300 bg-paper-50 p-3 text-xs space-y-2">
+                <p className="font-semibold text-ink-900">Loans and Financing Details</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <span className="text-ink-500">Loan Category:</span>{" "}
+                    <span className="font-medium text-ink-900">
+                      {String(details.loan_category ?? "—")}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-ink-500">Duration:</span>{" "}
+                    <span className="font-medium text-ink-900">
+                      {details.duration_months ? `${details.duration_months} months` : "—"}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-ink-500">Repayment Plan:</span>{" "}
+                    <span className="font-medium capitalize text-ink-900">
+                      {String(details.preferred_repayment_plan ?? "—")}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-ink-500">Collateral:</span>{" "}
+                    <span className="font-medium text-ink-900">
+                      {details.has_collateral ? "Yes" : "No"}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {requestType === "forex" && (
+              <div className="rounded-md border border-paper-300 bg-paper-50 p-3 text-xs space-y-2">
+                <p className="font-semibold text-ink-900">Forex and Money Services Details</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <span className="text-ink-500">Pair:</span>{" "}
+                    <span className="font-medium text-ink-900">
+                      {String(details.currency_held ?? "—")} → {String(details.currency_needed ?? "—")}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-ink-500">Preferred Rate:</span>{" "}
+                    <span className="font-medium text-ink-900">
+                      {details.preferred_rate != null ? String(details.preferred_rate) : "Market / Open"}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-ink-500">Settlement:</span>{" "}
+                    <span className="font-medium text-ink-900">
+                      {String(details.settlement_preference ?? "—")}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-ink-500">Urgent:</span>{" "}
+                    <span className="font-medium text-ink-900">
+                      {details.is_urgent ? "Yes" : "No"}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
           </CardContent>
         </Card>
 

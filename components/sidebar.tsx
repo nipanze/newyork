@@ -5,8 +5,6 @@ import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
   Users,
-  HandCoins,
-  ArrowLeftRight,
   ShieldCheck,
   Receipt,
   ScrollText,
@@ -27,8 +25,6 @@ const NAV_ITEMS = [
   { href: "/categories", label: "Categories", icon: Tags },
   { href: "/providers", label: "Providers", icon: Briefcase },
   { href: "/verifications", label: "Verifications", icon: BadgeCheck },
-  { href: "/loans", label: "Loans", icon: HandCoins },
-  { href: "/forex", label: "Forex", icon: ArrowLeftRight },
   { href: "/marketers", label: "Marketers", icon: Megaphone },
   { href: "/kyc", label: "KYC review", icon: ShieldCheck },
   { href: "/transactions", label: "Transactions", icon: Receipt },
