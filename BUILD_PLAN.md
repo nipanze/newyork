@@ -142,7 +142,7 @@ Both surfaces share:
 | 4 | KYC Control Center | Planned | Full KYC review, filtering, rejection reasons, and audit trail |
 | 5 | Loan Moderation | In progress | Listing/offer visibility and moderation controls |
 | 6 | Forex Moderation | In progress | Forex request/offer oversight and market/currency checks |
-| 7 | Markets, Pricing, Settings | Planned | Complete market activation, price, currency, and setting controls |
+| 7 | Markets, Pricing, Settings | In progress | Complete market activation, price, currency, and setting controls |
 | 8 | Transactions & Audit Logs | Planned | Better revenue and compliance search/filter/reporting |
 | 9 | Marketer / Referral Department | In progress | Referral agents, campaigns, rewards, payouts, risk, and analytics |
 | 10 | Hardening & Launch Readiness | Planned | Tests, security pass, performance, pagination, deployment checks |
@@ -431,6 +431,16 @@ Make operational configuration safe, visible, and auditable.
 - [x] type-aware controls for boolean/number/string/json
 - [x] JSON validation before submit
 - [x] audit setting changes
+
+### Provider category controls
+
+- [x] change category verification tier (A/B/C)
+- [x] globally activate/deactivate categories
+- [x] override category availability per country
+- [x] allow category access by subscription plan (all plans enabled by default)
+- [x] filter public category reads by active country and override
+- [x] filter category access for postings and provider services by plan
+- [x] audit category tier, availability, and plan-access changes
 
 ### Exit criteria
 

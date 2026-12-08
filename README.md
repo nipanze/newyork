@@ -30,6 +30,8 @@ capability is controlled by `subscription_plan`; operational authority is contro
 - **Overview**: platform KPIs, recent listings, active market count, pending KYC count.
 - **Accounts**: user lookup, account status, country, subscription plan, admin access, and last sign-in.
 - **Providers**: provider directory with category identities, company profiles, and capability summaries.
+- **Provider categories**: Tier A/B/C verification policy, global availability, per-country overrides,
+  and per-category plan access (all plans enabled by default).
 - **Verifications**: review queues for capability evidence, company documents, and role qualifications.
 - **KYC review**: pending identity submissions, document viewing, approval, and rejection.
 - **Loans**: loan listing oversight, request detail, offer visibility, cancellation/restoration, and persistent review flags.
@@ -167,6 +169,17 @@ the marketer and profile referral codes together.
 Existing databases must also apply `sql/patch_admin_moderation.sql` to add persistent review flags
 to loan and forex requests. Fresh databases created from `sql/schema.sql` already include these
 columns.
+
+Apply `sql/patch_category_market_control.sql` after the category, market, profile, subscription,
+verification, trust, and audit schemas exist. It adds category tiers, per-country availability,
+and per-category plan access for both user postings and provider services. All categories are
+enabled for all three plans (`free`, `lender`, `pro`) by default. It filters unavailable categories
+from public marketplace views and rejects new posts/offers/services when the category is disabled
+for the user's market or plan.
+Country-aware public category lists should call
+`get_public_need_categories(country_code)`. Authenticated direct reads are also scoped to the
+country saved on the user's profile. A separate mobile client should use this RPC when it needs
+to display categories for a selected market.
 
 ## Demo Marketer Accounts
 

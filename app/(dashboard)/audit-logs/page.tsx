@@ -98,6 +98,8 @@ export default async function AuditLogsPage({
                 { label: "KYC verifications", value: "kyc_verifications" },
                 { label: "Loan requests", value: "loan_requests" },
                 { label: "Forex requests", value: "forex_requests" },
+                { label: "Provider categories", value: "need_categories" },
+                { label: "Category market availability", value: "need_category_country_settings" },
                 { label: "Settings", value: "system_settings" },
               ],
             },

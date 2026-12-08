@@ -43,8 +43,8 @@ export default async function SettingsPage() {
                   <ShieldCheck className="h-5 w-5" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-semibold text-ink-900">Capability Policies & Verification Matrix</h3>
-                  <p className="text-xs text-ink-500">Configure proof policies (Open, Optional, Required) and document rules for individuals and companies.</p>
+                  <h3 className="text-sm font-semibold text-ink-900">Category & Capability Controls</h3>
+                  <p className="text-xs text-ink-500">Change category tiers, control global and per-market availability, and configure proof policies.</p>
                 </div>
               </div>
               <ArrowRight className="h-4 w-4 text-ink-400" />
