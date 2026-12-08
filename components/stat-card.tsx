@@ -17,7 +17,7 @@ export function StatCard({
 }) {
   const toneClasses = {
     neutral: "text-ink-900",
-    signal: "text-[#8a5a1a]",
+    signal: "text-amber-text",
     confirm: "text-teal-confirm",
     alert: "text-clay-alert",
   } as const;

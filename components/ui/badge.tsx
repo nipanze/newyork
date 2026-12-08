@@ -9,7 +9,7 @@ const badgeVariants = cva(
       variant: {
         neutral: "border-paper-300 bg-paper-100 text-ink-700",
         confirm: "border-transparent bg-teal-confirm-soft text-teal-confirm",
-        signal: "border-transparent bg-amber-signal-soft text-[#8a5a1a]",
+        signal: "border-transparent bg-amber-signal-soft text-amber-text",
         alert: "border-transparent bg-clay-alert-soft text-clay-alert",
         outline: "border-ink-700 text-ink-700 bg-transparent",
       },
