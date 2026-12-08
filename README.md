@@ -170,6 +170,10 @@ Existing databases must also apply `sql/patch_admin_moderation.sql` to add persi
 to loan and forex requests. Fresh databases created from `sql/schema.sql` already include these
 columns.
 
+For existing deployments, apply `sql/patch_provider_role_qualification_admin_permissions.sql`
+after the role-qualification and audit tables exist. It grants the server-only role-review fallback
+only the claim columns and audit insertion it needs.
+
 Apply `sql/patch_category_market_control.sql` after the category, market, profile, subscription,
 verification, trust, and audit schemas exist. It adds category tiers, per-country availability,
 and per-category plan access for both user postings and provider services. All categories are

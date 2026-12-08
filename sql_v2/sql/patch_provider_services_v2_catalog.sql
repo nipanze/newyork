@@ -780,6 +780,10 @@ create policy "provider role qualification claims owner select"
   );
 revoke all on public.provider_role_qualification_claims from anon, public, authenticated;
 grant select on public.provider_role_qualification_claims to authenticated;
+grant select (id, status) on public.provider_role_qualification_claims to service_role;
+grant update (status, reject_reason, expires_at, reviewed_by, reviewed_at, updated_at)
+  on public.provider_role_qualification_claims to service_role;
+grant insert on public.audit_logs to service_role;
 
 -- Keep qualification selections in metadata as the existing app contract,
 -- while mirroring them into a reviewable per-qualification claim table.

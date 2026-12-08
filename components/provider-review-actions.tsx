@@ -27,6 +27,7 @@ export function ProviderReviewActions({
   const [expiresAt, setExpiresAt] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const isApproved = currentStatus === "approved" || currentStatus === "verified";
+  const canReview = target.type !== "role" || currentStatus === "pending_review";
 
   async function submit(decision: "approve" | "reject" | "expire") {
     if (decision === "reject" && !reason.trim()) {
@@ -93,7 +94,7 @@ export function ProviderReviewActions({
         <Button
           size="sm"
           variant="confirm"
-          disabled={!!loading || isApproved}
+          disabled={!!loading || isApproved || !canReview}
           onClick={() => submit("approve")}
         >
           {loading === "approve" ? "Approving…" : "Approve"}
@@ -102,7 +103,7 @@ export function ProviderReviewActions({
         <Button
           size="sm"
           variant="destructive"
-          disabled={!!loading || currentStatus === "rejected"}
+          disabled={!!loading || currentStatus === "rejected" || !canReview}
           onClick={() => {
             if (!showReject) {
               setShowReject(true);
@@ -118,7 +119,7 @@ export function ProviderReviewActions({
           <Button
             size="sm"
             variant="outline"
-            disabled={!!loading || currentStatus === "expired"}
+            disabled={!!loading || currentStatus === "expired" || !canReview}
             onClick={() => submit("expire")}
           >
             {loading === "expire" ? "Expiring…" : "Mark Expired"}
@@ -175,6 +176,10 @@ export function ProviderReviewActions({
           </Button>
         </div>
       )}
+
+      {target.type === "role" && !canReview ? (
+        <p className="text-xs text-ink-500">Review is available after evidence is submitted.</p>
+      ) : null}
 
       {error ? <p className="text-xs text-clay-alert">{error}</p> : null}
     </div>

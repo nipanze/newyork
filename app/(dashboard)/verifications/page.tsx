@@ -720,10 +720,16 @@ export default async function VerificationsPage({
                           {formatDateTime(row.created_at)}
                         </TableCell>
                         <TableCell>
-                          <ProviderReviewActions
-                            target={{ type: "role", id: row.id }}
-                            currentStatus={row.status}
-                          />
+                          {row.status === "pending_review" && row.evidence_object_path ? (
+                            <ProviderReviewActions
+                              target={{ type: "role", id: row.id }}
+                              currentStatus={row.status}
+                            />
+                          ) : (
+                            <span className="text-xs text-ink-500">
+                              Awaiting provider evidence
+                            </span>
+                          )}
                         </TableCell>
                       </TableRow>
                     );
