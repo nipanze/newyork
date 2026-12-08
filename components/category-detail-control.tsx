@@ -1,0 +1,372 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+
+type CategoryDetail = {
+  slug: string;
+  name: string;
+  icon: string;
+  description: string | null;
+  verification_tier: string;
+  is_active: boolean;
+  allowed_plans: string[];
+};
+
+type Country = {
+  code: string;
+  name: string;
+  is_active: boolean;
+};
+
+type CountryOverride = {
+  country_code: string;
+  is_enabled: boolean;
+};
+
+type Capability = {
+  slug: string;
+  name: string;
+  verification_policy: string | null;
+  is_active: boolean;
+};
+
+const PLANS = ["free", "lender", "pro"] as const;
+
+export function CategoryDetailControl({
+  category: initialCategory,
+  countries,
+  countryOverrides,
+  capabilities: initialCapabilities,
+}: {
+  category: CategoryDetail;
+  countries: Country[];
+  countryOverrides: CountryOverride[];
+  capabilities: Capability[];
+}) {
+  const router = useRouter();
+  const [category, setCategory] = useState(initialCategory);
+  const [overrides, setOverrides] = useState<Record<string, boolean>>(() => {
+    const map: Record<string, boolean> = {};
+    for (const row of countryOverrides) {
+      map[row.country_code] = row.is_enabled;
+    }
+    return map;
+  });
+  const [capabilities, setCapabilities] = useState(initialCapabilities);
+  const [loadingKey, setLoadingKey] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function saveCategory(key: string, body: Record<string, unknown>) {
+    setLoadingKey(key);
+    setError(null);
+    try {
+      const response = await fetch(`/api/admin/settings/categories/${category.slug}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? "Could not update category settings.");
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update category settings.");
+      return false;
+    } finally {
+      setLoadingKey(null);
+    }
+  }
+
+  async function updateTier(verificationTier: string) {
+    if (!(await saveCategory("tier", { verification_tier: verificationTier }))) return;
+    setCategory((prev) => ({ ...prev, verification_tier: verificationTier }));
+    router.refresh();
+  }
+
+  async function toggleGlobalActive() {
+    const next = !category.is_active;
+    if (!(await saveCategory("active", { is_active: next }))) return;
+    setCategory((prev) => ({ ...prev, is_active: next }));
+    router.refresh();
+  }
+
+  async function togglePlan(plan: string) {
+    const nextPlans = category.allowed_plans.includes(plan)
+      ? category.allowed_plans.filter((p) => p !== plan)
+      : [...category.allowed_plans, plan];
+    if (!(await saveCategory(`plan:${plan}`, { allowed_plans: nextPlans }))) return;
+    setCategory((prev) => ({ ...prev, allowed_plans: nextPlans }));
+    router.refresh();
+  }
+
+  async function setCountryAvailability(countryCode: string, mode: string) {
+    const isEnabled = mode === "inherit" ? null : mode === "enabled";
+    if (!(await saveCategory(`country:${countryCode}`, { country_code: countryCode, is_enabled: isEnabled }))) {
+      return;
+    }
+    setOverrides((prev) => {
+      const next = { ...prev };
+      if (isEnabled === null) {
+        delete next[countryCode];
+      } else {
+        next[countryCode] = isEnabled;
+      }
+      return next;
+    });
+    router.refresh();
+  }
+
+  async function updateCapability(
+    capSlug: string,
+    body: { verification_policy?: string; is_active?: boolean }
+  ) {
+    setLoadingKey(`cap:${capSlug}`);
+    setError(null);
+    try {
+      const response = await fetch(`/api/admin/settings/capabilities/${capSlug}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? "Could not update capability.");
+      setCapabilities((prev) =>
+        prev.map((cap) =>
+          cap.slug === capSlug
+            ? {
+                ...cap,
+                ...(body.verification_policy !== undefined
+                  ? { verification_policy: body.verification_policy }
+                  : {}),
+                ...(body.is_active !== undefined ? { is_active: body.is_active } : {}),
+              }
+            : cap
+        )
+      );
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update capability.");
+    } finally {
+      setLoadingKey(null);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      {error && (
+        <p role="alert" className="rounded-md border border-clay-alert/40 bg-clay-alert/10 px-4 py-2 text-xs text-clay-alert">
+          {error}
+        </p>
+      )}
+
+      {/* Global Settings */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm">Global category settings</CardTitle>
+        </CardHeader>
+        <CardContent className="grid gap-6 p-5 md:grid-cols-3">
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-ink-500">Global status</p>
+            <div className="flex items-center gap-3">
+              <Badge variant={category.is_active ? "confirm" : "neutral"}>
+                {category.is_active ? "On globally" : "Off globally"}
+              </Badge>
+              <Button
+                size="sm"
+                variant={category.is_active ? "outline" : "confirm"}
+                disabled={loadingKey !== null}
+                onClick={toggleGlobalActive}
+              >
+                {loadingKey === "active"
+                  ? "Saving…"
+                  : category.is_active
+                    ? "Turn off globally"
+                    : "Turn on globally"}
+              </Button>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <label htmlFor="category-tier-select" className="block text-xs font-medium text-ink-500">
+              Verification tier
+            </label>
+            <select
+              id="category-tier-select"
+              value={category.verification_tier}
+              disabled={loadingKey !== null}
+              onChange={(event) => updateTier(event.target.value)}
+              className="rounded border border-paper-300 bg-white px-2.5 py-1.5 text-xs text-ink-900"
+            >
+              <option value="A">Tier A (Open / Standard)</option>
+              <option value="B">Tier B (Optional / Role Proof)</option>
+              <option value="C">Tier C (Strict Verification)</option>
+            </select>
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-ink-500">Allowed subscription plans</p>
+            <div className="flex flex-wrap gap-3">
+              {PLANS.map((plan) => (
+                <label key={plan} className="flex items-center gap-1.5 text-xs capitalize text-ink-800">
+                  <input
+                    type="checkbox"
+                    checked={category.allowed_plans.includes(plan)}
+                    disabled={loadingKey !== null}
+                    onChange={() => togglePlan(plan)}
+                    className="accent-ink-800"
+                  />
+                  {plan}
+                </label>
+              ))}
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Per-Country Availability */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm">Availability by country</CardTitle>
+        </CardHeader>
+        <CardContent className="p-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Country / Market</TableHead>
+                <TableHead>Market Status</TableHead>
+                <TableHead>Category Availability</TableHead>
+                <TableHead>Effective Status</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {countries.map((country) => {
+                const override = overrides[country.code];
+                const enabled = country.is_active && category.is_active && override !== false;
+                const statusLabel = !country.is_active
+                  ? "Market not launched"
+                  : !category.is_active
+                    ? "Disabled globally"
+                    : override === false
+                      ? "Off in this country"
+                      : "Available";
+
+                return (
+                  <TableRow key={country.code}>
+                    <TableCell className="font-medium text-ink-900">
+                      {country.name} <span className="font-mono text-xs text-ink-500">({country.code})</span>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={country.is_active ? "confirm" : "neutral"}>
+                        {country.is_active ? "Launched" : "Not launched"}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      <select
+                        aria-label={`${country.name} availability for ${category.name}`}
+                        value={override === undefined ? "inherit" : override ? "enabled" : "disabled"}
+                        disabled={loadingKey !== null}
+                        onChange={(event) => setCountryAvailability(country.code, event.target.value)}
+                        className="rounded border border-paper-300 bg-white px-2 py-1 text-xs text-ink-900"
+                      >
+                        <option value="inherit">Use global setting</option>
+                        <option value="enabled">On in {country.code}</option>
+                        <option value="disabled">Off in {country.code}</option>
+                      </select>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={enabled ? "confirm" : "neutral"}>{statusLabel}</Badge>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+
+      {/* Capabilities inside this Category */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm">
+            Services &amp; capabilities in {category.name} ({capabilities.length})
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="p-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Capability</TableHead>
+                <TableHead>Verification Policy</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {!capabilities.length ? (
+                <TableRow>
+                  <TableCell colSpan={4} className="py-6 text-center text-xs text-ink-500">
+                    No capabilities configured under this category.
+                  </TableCell>
+                </TableRow>
+              ) : (
+                capabilities.map((cap) => (
+                  <TableRow key={cap.slug}>
+                    <TableCell>
+                      <p className="font-medium text-ink-900">{cap.name}</p>
+                      <p className="font-mono text-[10px] text-ink-500">{cap.slug}</p>
+                    </TableCell>
+                    <TableCell>
+                      <select
+                        aria-label={`Verification policy for ${cap.name}`}
+                        value={cap.verification_policy ?? "optional_proof"}
+                        disabled={loadingKey !== null}
+                        onChange={(event) =>
+                          updateCapability(cap.slug, { verification_policy: event.target.value })
+                        }
+                        className="rounded border border-paper-300 bg-white px-2 py-1 text-xs text-ink-900"
+                      >
+                        <option value="open">Open</option>
+                        <option value="optional_proof">Optional proof</option>
+                        <option value="required_proof">Required proof</option>
+                      </select>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={cap.is_active ? "confirm" : "neutral"}>
+                        {cap.is_active ? "Active" : "Disabled"}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Button
+                        size="sm"
+                        variant={cap.is_active ? "outline" : "confirm"}
+                        disabled={loadingKey !== null}
+                        onClick={() => updateCapability(cap.slug, { is_active: !cap.is_active })}
+                      >
+                        {loadingKey === `cap:${cap.slug}`
+                          ? "Saving…"
+                          : cap.is_active
+                            ? "Disable"
+                            : "Enable"}
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
