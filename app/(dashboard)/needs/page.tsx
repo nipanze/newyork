@@ -43,10 +43,10 @@ export default async function NeedsPage({
   const from = (page - 1) * pageSize;
 
   const queryQ = getParam(params, "query");
-  const typeQ = getParam(params, "type");
   const categoryQ = getParam(params, "category");
   const statusQ = getParam(params, "status");
   const countryQ = getParam(params, "country");
+  const sortQ = getParam(params, "sort");
 
   const {
     data: { user },
@@ -69,16 +69,30 @@ export default async function NeedsPage({
   if (totalNeedsError) throw new Error(`Could not load needs totals: ${totalNeedsError.message}`);
   if (activeNeedsError) throw new Error(`Could not load active needs: ${activeNeedsError.message}`);
 
-  // Fetch all categories dynamically from need_categories AND distinct category names from needs_requests
+  // Fetch all categories dynamically from need_categories, distinct category names, and countries
   const [
     { data: dbCategories, error: categoriesError },
     { data: distinctNeedsCats, error: needsCategoriesError },
+    { data: countries, error: countriesError },
   ] = await Promise.all([
     supabase.from("need_categories").select("slug, name, icon").order("name"),
     supabase.from("needs_requests").select("category, category_slug").limit(1000),
+    supabase.from("countries").select("code, name, is_active").order("name"),
   ]);
   if (categoriesError) throw new Error(`Could not load need categories: ${categoriesError.message}`);
   if (needsCategoriesError) throw new Error(`Could not load need category values: ${needsCategoriesError.message}`);
+  if (countriesError) throw new Error(`Could not load countries: ${countriesError.message}`);
+
+  const countryNameByCode = new Map(
+    (countries ?? []).map((c) => [c.code.toUpperCase(), c.name])
+  );
+  const countryOptions = [
+    { label: "All Countries", value: "" },
+    ...(countries ?? []).map((c) => ({
+      label: `${c.name} (${c.code})`,
+      value: c.code,
+    })),
+  ];
 
   // Build a comprehensive, deduplicated category options list
   const categoryMap = new Map<string, { label: string; value: string }>();
@@ -122,15 +136,20 @@ export default async function NeedsPage({
 
     let q = (supabase as any)
       .from("needs_requests")
-      .select(selectCols, { count: "exact" })
-      .order("listed_at", { ascending: false });
+      .select(selectCols, { count: "exact" });
+
+    if (sortQ === "country_asc") {
+      q = q.order("country", { ascending: true }).order("listed_at", { ascending: false });
+    } else if (sortQ === "country_desc") {
+      q = q.order("country", { ascending: false }).order("listed_at", { ascending: false });
+    } else if (sortQ === "oldest") {
+      q = q.order("listed_at", { ascending: true });
+    } else {
+      q = q.order("listed_at", { ascending: false });
+    }
 
     if (queryQ) {
       q = q.or(`title.ilike.%${queryQ}%,specification.ilike.%${queryQ}%`);
-    }
-
-    if (includeRequestType && typeQ) {
-      q = q.eq("request_type", typeQ);
     }
 
     if (categoryQ) {
@@ -256,17 +275,6 @@ export default async function NeedsPage({
               placeholder: "Title or specs...",
             },
             {
-              name: "type",
-              label: "Type",
-              type: "select",
-              options: [
-                { label: "All Types", value: "" },
-                { label: "Loans", value: "loan" },
-                { label: "Forex", value: "forex" },
-                { label: "General", value: "general" },
-              ],
-            },
-            {
               name: "category",
               label: "Category",
               type: "select",
@@ -287,8 +295,19 @@ export default async function NeedsPage({
             {
               name: "country",
               label: "Country",
-              type: "text",
-              placeholder: "e.g. UG, KE",
+              type: "select",
+              options: countryOptions,
+            },
+            {
+              name: "sort",
+              label: "Sort by",
+              type: "select",
+              options: [
+                { label: "Newest first", value: "" },
+                { label: "Oldest first", value: "oldest" },
+                { label: "Country (A → Z)", value: "country_asc" },
+                { label: "Country (Z → A)", value: "country_desc" },
+              ],
             },
           ]}
         />
@@ -303,6 +322,7 @@ export default async function NeedsPage({
                 <TableHead>Requester</TableHead>
                 <TableHead>Category</TableHead>
                 <TableHead>Budget</TableHead>
+                <TableHead>Country</TableHead>
                 <TableHead>Location</TableHead>
                 <TableHead>Urgency</TableHead>
                 <TableHead>Offers</TableHead>
@@ -314,7 +334,7 @@ export default async function NeedsPage({
             <TableBody>
               {!typedNeeds.length ? (
                 <TableRow>
-                  <TableCell colSpan={10} className="py-8 text-center text-sm text-ink-500">
+                  <TableCell colSpan={11} className="py-8 text-center text-sm text-ink-500">
                     No needs requests found matching your filters.
                   </TableCell>
                 </TableRow>
@@ -363,9 +383,15 @@ export default async function NeedsPage({
                       <TableCell className="text-xs font-semibold text-ink-900">
                         {formatAmount(item.budget, item.currency || "UGX")}
                       </TableCell>
+                      <TableCell className="text-xs">
+                        <Badge variant="neutral" className="font-medium">
+                          {countryNameByCode.get((item.country || "").toUpperCase())
+                            ? `${countryNameByCode.get((item.country || "").toUpperCase())} (${item.country})`
+                            : item.country || "—"}
+                        </Badge>
+                      </TableCell>
                       <TableCell className="text-xs text-ink-700">
-                        {item.location ? `${item.location}, ` : ""}
-                        {item.country}
+                        {item.location || "—"}
                       </TableCell>
                       <TableCell className="text-xs capitalize text-ink-600">
                         {item.urgency || "Flexible"}

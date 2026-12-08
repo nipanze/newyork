@@ -2,7 +2,6 @@ import { createClient } from "@/lib/supabase/server";
 import { Header } from "@/components/header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CategoryMarketControl } from "@/components/category-market-control";
-import { CategoryCatalogControl } from "@/components/category-catalog-control";
 
 export const dynamic = "force-dynamic";
 
@@ -12,9 +11,6 @@ export default async function CategoriesPage() {
     { data: categories, error: categoriesError },
     { data: countries, error: countriesError },
     { data: countryOverrides, error: overridesError },
-    { data: loanCategories, error: loanCategoriesError },
-    { data: loanPurposes, error: loanPurposesError },
-    { data: currencies, error: currenciesError },
   ] = await Promise.all([
     supabase
       .from("need_categories")
@@ -25,18 +21,6 @@ export default async function CategoriesPage() {
     (supabase as any)
       .from("need_category_country_settings")
       .select("category_slug, country_code, is_enabled"),
-    (supabase as any)
-      .from("loan_product_categories")
-      .select("slug, name, sort_order, is_active")
-      .order("sort_order"),
-    (supabase as any)
-      .from("loan_product_purposes")
-      .select("category_slug, slug, name, sort_order, is_active")
-      .order("sort_order"),
-    (supabase as any)
-      .from("currencies")
-      .select("code, name, is_market_currency, market_country, forex_trading_enabled")
-      .order("code"),
   ]);
 
   if (countriesError) throw new Error(`Could not load markets: ${countriesError.message}`);
@@ -52,12 +36,12 @@ export default async function CategoriesPage() {
     <div className="flex-1 space-y-6 p-6">
       <Header
         title="Categories"
-        description="Manage marketplace categories, loan categories and purposes, and currencies available for Forex."
+        description="Overview of marketplace categories. Click any category to configure its tier, plans, per-country availability, and sub-catalogs."
       />
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-sm">Requests and provider categories</CardTitle>
+          <CardTitle className="text-sm">Marketplace categories</CardTitle>
         </CardHeader>
         <CardContent className="p-5">
           {categoriesError && !missingCategoryControls ? (
@@ -81,14 +65,6 @@ export default async function CategoriesPage() {
           )}
         </CardContent>
       </Card>
-
-      <CategoryCatalogControl
-        loanCategories={loanCategories ?? []}
-        loanPurposes={loanPurposes ?? []}
-        currencies={currencies ?? []}
-        loanError={loanCategoriesError ?? loanPurposesError}
-        forexError={currenciesError}
-      />
     </div>
   );
 }

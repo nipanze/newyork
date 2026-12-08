@@ -35,12 +35,14 @@ export function CategoryCatalogControl({
   currencies,
   loanError,
   forexError,
+  section = "all",
 }: {
   loanCategories: LoanCategory[];
   loanPurposes: LoanPurpose[];
   currencies: Currency[];
   loanError: { message: string; code?: string } | null;
   forexError: { message: string; code?: string } | null;
+  section?: "all" | "loans" | "forex";
 }) {
   const router = useRouter();
   const [loadingKey, setLoadingKey] = useState<string | null>(null);
@@ -93,6 +95,7 @@ export function CategoryCatalogControl({
         </p>
       ) : null}
 
+      {section !== "forex" ? (
       <section className="space-y-3">
         <div>
           <h2 className="text-sm font-semibold text-ink-900">Loan categories and purposes</h2>
@@ -180,7 +183,9 @@ export function CategoryCatalogControl({
           </div>
         )}
       </section>
+      ) : null}
 
+      {section !== "loans" ? (
       <section className="space-y-3">
         <div>
           <h2 className="text-sm font-semibold text-ink-900">Forex currencies</h2>
@@ -251,6 +256,7 @@ export function CategoryCatalogControl({
           </div>
         )}
       </section>
+      ) : null}
     </div>
   );
 }

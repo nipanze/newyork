@@ -3,7 +3,9 @@ import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { Header } from "@/components/header";
+import { Card, CardContent } from "@/components/ui/card";
 import { CategoryDetailControl } from "@/components/category-detail-control";
+import { CategoryCatalogControl } from "@/components/category-catalog-control";
 
 export const dynamic = "force-dynamic";
 
@@ -15,11 +17,17 @@ export default async function CategoryDetailPage({
   const { slug } = await params;
   const supabase = await createClient();
 
+  const isLoansCategory = slug === "financial_services";
+  const isForexCategory = slug === "forex_money_services";
+
   const [
     { data: category, error: categoryError },
     { data: countries, error: countriesError },
     { data: countryOverrides, error: overridesError },
     { data: capabilities, error: capabilitiesError },
+    loanCategoriesRes,
+    loanPurposesRes,
+    currenciesRes,
   ] = await Promise.all([
     supabase
       .from("need_categories")
@@ -36,6 +44,24 @@ export default async function CategoryDetailPage({
       .select("slug, name, verification_policy, is_active")
       .eq("category_slug", slug)
       .order("name"),
+    isLoansCategory
+      ? (supabase as any)
+          .from("loan_product_categories")
+          .select("slug, name, sort_order, is_active")
+          .order("sort_order")
+      : Promise.resolve({ data: [], error: null }),
+    isLoansCategory
+      ? (supabase as any)
+          .from("loan_product_purposes")
+          .select("category_slug, slug, name, sort_order, is_active")
+          .order("sort_order")
+      : Promise.resolve({ data: [], error: null }),
+    isForexCategory
+      ? (supabase as any)
+          .from("currencies")
+          .select("code, name, is_market_currency, market_country, forex_trading_enabled")
+          .order("code")
+      : Promise.resolve({ data: [], error: null }),
   ]);
 
   if (categoryError) throw new Error(`Could not load category: ${categoryError.message}`);
@@ -69,6 +95,21 @@ export default async function CategoryDetailPage({
         countryOverrides={countryOverrides ?? []}
         capabilities={(capabilities ?? []) as any}
       />
+
+      {(isLoansCategory || isForexCategory) && (
+        <Card>
+          <CardContent className="p-5">
+            <CategoryCatalogControl
+              section={isLoansCategory ? "loans" : "forex"}
+              loanCategories={loanCategoriesRes.data ?? []}
+              loanPurposes={loanPurposesRes.data ?? []}
+              currencies={currenciesRes.data ?? []}
+              loanError={loanCategoriesRes.error ?? loanPurposesRes.error}
+              forexError={currenciesRes.error}
+            />
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }
