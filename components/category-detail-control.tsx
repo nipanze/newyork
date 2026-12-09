@@ -183,7 +183,7 @@ export function CategoryDetailControl({
             role="tab"
             aria-selected={activeTab === tab}
             onClick={() => setActiveTab(tab)}
-            className={`shrink-0 rounded-md px-3 py-2 text-xs font-medium transition-colors ${activeTab === tab ? "bg-ink-900 text-ink-950" : "text-ink-600 hover:bg-paper-100"}`}
+            className={`shrink-0 rounded-md px-3 py-2 text-xs font-medium transition-colors ${activeTab === tab ? "bg-[#f2f1ec] text-[#14181f] dark:bg-[#f2f1ec] dark:text-[#14181f]" : "text-ink-600 hover:bg-paper-100"}`}
           >
             {label}
           </button>
