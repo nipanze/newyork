@@ -23,7 +23,6 @@ type CountryDetail = {
   currency_code: string;
   phone_prefix: string;
   is_active: boolean;
-  forex_enabled: boolean;
 };
 
 type CategoryRow = {
@@ -71,20 +70,20 @@ export function CountryDetailControl({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  async function toggleMarketField(field: "is_active" | "forex_enabled") {
-    const nextValue = !country[field];
-    setLoadingKey(field);
+  async function toggleMarketActive() {
+    const nextValue = !country.is_active;
+    setLoadingKey("is_active");
     setError(null);
     setNotice(null);
     try {
       const response = await fetch(`/api/admin/countries/${country.code}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ [field]: nextValue }),
+        body: JSON.stringify({ is_active: nextValue }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error ?? "Could not update market.");
-      setCountry((prev) => ({ ...prev, [field]: nextValue }));
+      setCountry((prev) => ({ ...prev, is_active: nextValue }));
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update market.");
@@ -169,7 +168,7 @@ export function CountryDetailControl({
         </p>
       )}
       {notice && (
-        <p className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-700">
+        <p className="rounded-md border border-teal-confirm/40 bg-teal-confirm-soft px-4 py-2 text-xs text-teal-confirm">
           {notice}
         </p>
       )}
@@ -179,63 +178,43 @@ export function CountryDetailControl({
         <CardHeader>
           <CardTitle className="text-sm">Market Live Status &amp; Auth Control</CardTitle>
         </CardHeader>
-        <CardContent className="grid gap-6 p-5 md:grid-cols-2">
-          <div className="space-y-2">
-            <p className="text-xs font-medium text-ink-500">Login, registration &amp; app visibility</p>
-            <div className="flex flex-wrap items-center gap-3">
-              <Badge variant={country.is_active ? "confirm" : "neutral"}>
-                {country.is_active ? "Active (Login & App)" : "Inactive"}
-              </Badge>
-              <Button
-                size="sm"
-                variant={country.is_active ? "outline" : "confirm"}
-                disabled={loadingKey !== null || (country.is_active && isLastActive)}
-                title={
-                  country.is_active && isLastActive
-                    ? "At least one country must remain active for user login and registration."
-                    : undefined
-                }
-                onClick={() => toggleMarketField("is_active")}
-              >
-                {loadingKey === "is_active"
-                  ? "Saving…"
-                  : country.is_active
-                    ? "Deactivate country"
-                    : "Activate country"}
-              </Button>
-            </div>
-            <p className="text-[11px] text-ink-500">
-              {country.is_active && isLastActive
-                ? "This is the only active country. Users are locked to it during login and registration."
+        <CardContent className="space-y-3 p-5">
+          <p className="text-xs font-medium text-ink-500">Login, registration &amp; app visibility</p>
+          <div className="flex flex-wrap items-center gap-3">
+            <Badge variant={country.is_active ? "confirm" : "neutral"}>
+              {country.is_active ? "Active (Login & App)" : "Inactive"}
+            </Badge>
+            <Button
+              size="sm"
+              variant={country.is_active ? "outline" : "confirm"}
+              disabled={loadingKey !== null || (country.is_active && isLastActive)}
+              title={
+                country.is_active && isLastActive
+                  ? "At least one country must remain active for user login and registration."
+                  : undefined
+              }
+              onClick={toggleMarketActive}
+            >
+              {loadingKey === "is_active"
+                ? "Saving…"
                 : country.is_active
-                  ? "Shown in the login/registration country selector when multiple countries are active."
-                  : "Hidden from login and registration country selection."}
-            </p>
+                  ? "Deactivate country"
+                  : "Activate country"}
+            </Button>
           </div>
-
-          <div className="space-y-2">
-            <p className="text-xs font-medium text-ink-500">Forex live status</p>
-            <div className="flex flex-wrap items-center gap-3">
-              <Badge variant={country.forex_enabled ? "confirm" : "neutral"}>
-                {country.forex_enabled ? "Forex live" : "Forex off"}
-              </Badge>
-              <Button
-                size="sm"
-                variant={country.forex_enabled ? "outline" : "confirm"}
-                disabled={loadingKey !== null}
-                onClick={() => toggleMarketField("forex_enabled")}
-              >
-                {loadingKey === "forex_enabled"
-                  ? "Saving…"
-                  : country.forex_enabled
-                    ? "Turn off forex"
-                    : "Activate forex"}
-              </Button>
-            </div>
-            <p className="text-[11px] text-ink-500">
-              Controls legacy forex market flag; per-category availability is configured below.
-            </p>
-          </div>
+          <p className="text-xs text-ink-500">
+            {country.is_active && isLastActive
+              ? "This is the only active country. Users are locked to it during login and registration."
+              : country.is_active
+                ? "Shown in the login/registration country selector when multiple countries are active."
+                : "Hidden from login and registration country selection."}
+            {" "}
+            Category availability (including{" "}
+            <Link href="/categories/forex_money_services" className="text-ink-800 underline hover:text-ink-900">
+              Forex &amp; Money Services
+            </Link>
+            ) is controlled in the table below.
+          </p>
         </CardContent>
       </Card>
 

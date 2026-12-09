@@ -33,7 +33,7 @@ export default async function CountriesPage({
 
   const { data: countries, error: countriesError } = await supabase
     .from("countries")
-    .select("code, name, currency_code, phone_prefix, is_active, forex_enabled")
+    .select("code, name, currency_code, phone_prefix, is_active")
     .order("is_active", { ascending: false })
     .order("code");
   if (countriesError) throw new Error(`Could not load markets: ${countriesError.message}`);
@@ -106,7 +106,7 @@ export default async function CountriesPage({
     <>
       <Header
         title="Markets & Subscription Pricing"
-        description="Control active countries for user login/registration, forex live status, and subscription fees per currency."
+        description="Control active countries for user login and registration, and manage subscription fees per currency. Category availability (including Forex) is managed per country or under Categories."
       />
       <main className="flex-1 space-y-5 overflow-y-auto p-6">
         <div className="flex flex-wrap items-center gap-2 border-b border-paper-300 pb-3">
@@ -117,8 +117,8 @@ export default async function CountriesPage({
               className={cn(
                 "rounded-md border px-3 py-1.5 text-xs font-medium transition-colors",
                 activeTab === tab.key
-                  ? "border-ink-800 bg-ink-900 text-white"
-                  : "border-paper-300 bg-white text-ink-700 hover:bg-paper-100"
+                  ? "border-ink-900 bg-ink-900 text-paper-50"
+                  : "border-paper-300 bg-paper-100 text-ink-700 hover:bg-paper-200 hover:text-ink-900"
               )}
             >
               {tab.label}
@@ -158,21 +158,21 @@ export default async function CountriesPage({
               </CardContent>
             </Card>
 
-            <div className="rounded-md border border-paper-300 bg-white">
+            <div className="rounded-md border border-paper-300 bg-paper-100">
               <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Market</TableHead>
                     <TableHead>Login &amp; App</TableHead>
-                    <TableHead>Forex</TableHead>
                     <TableHead>Activity</TableHead>
-                    <TableHead>Quick Toggles</TableHead>
+                    <TableHead>Quick Toggle</TableHead>
                     <TableHead className="text-right">Details</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {countries?.map((c) => {
                     const metrics = metricsByCountry.get(c.code);
+                    const activeRequests = (metrics?.activeLoans ?? 0) + (metrics?.activeForex ?? 0);
                     return (
                       <TableRow key={c.code}>
                         <TableCell>
@@ -191,27 +191,20 @@ export default async function CountriesPage({
                             {c.is_active ? "Active" : "Inactive"}
                           </Badge>
                         </TableCell>
-                        <TableCell>
-                          <Badge variant={c.forex_enabled ? "confirm" : "neutral"}>
-                            {c.forex_enabled ? "Live" : "Off"}
-                          </Badge>
-                        </TableCell>
                         <TableCell className="text-xs text-ink-500">
-                          {metrics?.users ?? 0} accounts · {metrics?.activeLoans ?? 0} loans ·{" "}
-                          {metrics?.activeForex ?? 0} forex
+                          {metrics?.users ?? 0} accounts · {activeRequests} active requests
                         </TableCell>
                         <TableCell>
                           <CountryToggles
                             code={c.code}
                             isActive={c.is_active}
-                            forexEnabled={c.forex_enabled}
                             isLastActive={c.is_active && activeCountries.length <= 1}
                           />
                         </TableCell>
                         <TableCell className="text-right">
                           <Link
                             href={`/countries/${c.code}`}
-                            className="text-xs font-medium text-ink-700 hover:text-ink-950 underline"
+                            className="text-xs font-medium text-ink-700 hover:text-ink-900 underline"
                           >
                             Configure →
                           </Link>

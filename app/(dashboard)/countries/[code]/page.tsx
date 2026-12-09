@@ -40,7 +40,7 @@ export default async function CountryDetailPage({
   ] = await Promise.all([
     supabase
       .from("countries")
-      .select("code, name, currency_code, phone_prefix, is_active, forex_enabled")
+      .select("code, name, currency_code, phone_prefix, is_active")
       .eq("code", countryCode)
       .maybeSingle(),
     supabase
@@ -103,26 +103,22 @@ export default async function CountryDetailPage({
 
       <Header
         title={`${country.name} (${country.code})`}
-        description={`${country.currency_code} · ${country.phone_prefix} — Manage auth visibility, forex status, subscription pricing, and category availability.`}
+        description={`${country.currency_code} · ${country.phone_prefix} — Manage auth visibility, subscription pricing, and category availability.`}
       />
 
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2">
         <Card>
           <CardContent className="p-4">
             <p className="text-xs text-ink-500">Accounts</p>
-            <p className="mt-1 text-xl font-semibold text-ink-950">{usersCount ?? 0}</p>
+            <p className="mt-1 text-xl font-semibold text-ink-900">{usersCount ?? 0}</p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="p-4">
-            <p className="text-xs text-ink-500">Active Loans</p>
-            <p className="mt-1 text-xl font-semibold text-ink-950">{activeLoansCount ?? 0}</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4">
-            <p className="text-xs text-ink-500">Active Forex Requests</p>
-            <p className="mt-1 text-xl font-semibold text-ink-950">{activeForexCount ?? 0}</p>
+            <p className="text-xs text-ink-500">Active Requests</p>
+            <p className="mt-1 text-xl font-semibold text-ink-900">
+              {(activeLoansCount ?? 0) + (activeForexCount ?? 0)}
+            </p>
           </CardContent>
         </Card>
       </div>
