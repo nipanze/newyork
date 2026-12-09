@@ -67,6 +67,7 @@ export function CategoryDetailControl({
   const [capabilities, setCapabilities] = useState(initialCapabilities);
   const [loadingKey, setLoadingKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<"settings" | "countries" | "capabilities">("settings");
 
   async function saveCategory(key: string, body: Record<string, unknown>) {
     setLoadingKey(key);
@@ -170,8 +171,27 @@ export function CategoryDetailControl({
         </p>
       )}
 
+      <div role="tablist" aria-label={`${category.name} configuration sections`} className="flex gap-1 overflow-x-auto rounded-lg border border-paper-300 bg-white p-1">
+        {([
+          ["settings", "Global settings"],
+          ["countries", "Availability by country"],
+          ["capabilities", `Services & capabilities (${capabilities.length})`],
+        ] as const).map(([tab, label]) => (
+          <button
+            key={tab}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === tab}
+            onClick={() => setActiveTab(tab)}
+            className={`shrink-0 rounded-md px-3 py-2 text-xs font-medium transition-colors ${activeTab === tab ? "bg-ink-900 text-white" : "text-ink-600 hover:bg-paper-100"}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
       {/* Global Settings */}
-      <Card>
+      {activeTab === "settings" ? <Card>
         <CardHeader>
           <CardTitle className="text-sm">Global category settings</CardTitle>
         </CardHeader>
@@ -232,10 +252,10 @@ export function CategoryDetailControl({
             </div>
           </div>
         </CardContent>
-      </Card>
+      </Card> : null}
 
       {/* Per-Country Availability */}
-      <Card>
+      {activeTab === "countries" ? <Card>
         <CardHeader>
           <CardTitle className="text-sm">Availability by country</CardTitle>
         </CardHeader>
@@ -293,10 +313,10 @@ export function CategoryDetailControl({
             </TableBody>
           </Table>
         </CardContent>
-      </Card>
+      </Card> : null}
 
       {/* Capabilities inside this Category */}
-      <Card>
+      {activeTab === "capabilities" ? <Card>
         <CardHeader>
           <CardTitle className="text-sm">
             Services &amp; capabilities in {category.name} ({capabilities.length})
@@ -366,7 +386,7 @@ export function CategoryDetailControl({
             </TableBody>
           </Table>
         </CardContent>
-      </Card>
+      </Card> : null}
     </div>
   );
 }
