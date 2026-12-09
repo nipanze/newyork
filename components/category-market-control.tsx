@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
@@ -40,15 +40,32 @@ export function CategoryMarketControl({
   categories,
   countries,
   countryOverrides,
+  requestedPostsBySlug,
 }: {
   categories: Category[];
   countries: Country[];
   countryOverrides: CountryOverride[];
+  requestedPostsBySlug: Record<string, number>;
 }) {
   const router = useRouter();
   const [categoryRows, setCategoryRows] = useState(categories);
   const [loadingSlug, setLoadingSlug] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const arrangedCategoryRows = useMemo(() => {
+    const tierRank: Record<string, number> = { A: 0, B: 1, C: 2 };
+
+    return [...categoryRows].sort((first, second) => {
+      const tierDifference =
+        (tierRank[first.verification_tier] ?? 3) -
+        (tierRank[second.verification_tier] ?? 3);
+      if (tierDifference !== 0) return tierDifference;
+      if (first.sort_order !== second.sort_order) {
+        return first.sort_order - second.sort_order;
+      }
+      return first.name.localeCompare(second.name);
+    });
+  }, [categoryRows]);
 
   const disabledCountriesBySlug = new Map<string, string[]>();
   for (const override of countryOverrides) {
@@ -104,12 +121,13 @@ export function CategoryMarketControl({
               <TableHead>Tier</TableHead>
               <TableHead>Plans</TableHead>
               <TableHead>Markets</TableHead>
+              <TableHead>Requested Posts</TableHead>
               <TableHead>Status</TableHead>
               <TableHead className="text-right">Controls</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {categoryRows.map((category) => {
+            {arrangedCategoryRows.map((category) => {
               const disabledCountries = disabledCountriesBySlug.get(category.slug) ?? [];
               const planSummary =
                 category.allowed_plans.length === 3
@@ -144,6 +162,9 @@ export function CategoryMarketControl({
                       <span>All {launchedCount} launched</span>
                     )}
                   </TableCell>
+                  <TableCell className="text-xs font-medium text-ink-700">
+                    {requestedPostsBySlug[category.slug] ?? 0}
+                  </TableCell>
                   <TableCell>
                     <Badge variant={category.is_active ? "confirm" : "neutral"}>
                       {category.is_active ? "On" : "Off"}
@@ -176,7 +197,7 @@ export function CategoryMarketControl({
             })}
             {!categoryRows.length ? (
               <TableRow>
-                <TableCell colSpan={6} className="py-6 text-center text-xs text-ink-500">
+                <TableCell colSpan={7} className="py-6 text-center text-xs text-ink-500">
                   No categories found.
                 </TableCell>
               </TableRow>

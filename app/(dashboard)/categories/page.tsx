@@ -15,6 +15,7 @@ export default async function CategoriesPage() {
     supabase
       .from("need_categories")
       .select("slug, name, icon, sort_order, verification_tier, is_active, allowed_plans")
+      .order("verification_tier")
       .order("sort_order")
       .order("name"),
     supabase.from("countries").select("code, name, is_active").order("name"),
@@ -24,6 +25,30 @@ export default async function CategoriesPage() {
   ]);
 
   if (countriesError) throw new Error(`Could not load markets: ${countriesError.message}`);
+
+  const requestedPostsBySlug: Record<string, number> = {};
+  const pageSize = 1000;
+  for (let offset = 0; ; offset += pageSize) {
+    const { data: requestedPosts, error: requestedPostsError } = await supabase
+      .from("needs_requests")
+      .select("category_slug")
+      .not("category_slug", "is", null)
+      .range(offset, offset + pageSize - 1);
+
+    if (requestedPostsError) {
+      throw new Error(`Could not load requested posts: ${requestedPostsError.message}`);
+    }
+
+    for (const post of requestedPosts ?? []) {
+      const categorySlug = post.category_slug;
+      if (typeof categorySlug === "string") {
+        requestedPostsBySlug[categorySlug] =
+          (requestedPostsBySlug[categorySlug] ?? 0) + 1;
+      }
+    }
+
+    if (!requestedPosts || requestedPosts.length < pageSize) break;
+  }
 
   const missingCategoryControls =
     /verification_tier|allowed_plans|need_category_country_settings/i.test(
@@ -61,6 +86,7 @@ export default async function CategoriesPage() {
               categories={categories ?? []}
               countries={countries ?? []}
               countryOverrides={countryOverrides ?? []}
+              requestedPostsBySlug={requestedPostsBySlug}
             />
           )}
         </CardContent>
