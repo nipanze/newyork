@@ -56,12 +56,13 @@ export default async function CountriesPage() {
     })
   );
   const metricsByCountry = new Map(marketMetrics.map((metrics) => [metrics.code, metrics]));
+  const activeCountries = (countries ?? []).filter((country) => country.is_active);
 
   return (
     <>
       <Header
         title="Markets & Subscription Pricing"
-        description="Lending and forex live status per market, and subscription fee control per currency."
+        description="Control active countries for user login/registration, forex live status, and subscription fees per currency."
       />
       <main className="flex-1 space-y-6 overflow-y-auto p-6">
         <SubscriptionPricingManager
@@ -70,7 +71,40 @@ export default async function CountriesPage() {
         />
 
         <div className="space-y-3">
-          <h2 className="text-sm font-semibold text-ink-900 tracking-tight">Market Live Status</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-ink-900 tracking-tight">
+              Market Live Status &amp; Auth Country Selector
+            </h2>
+            <span className="text-xs text-ink-500">
+              {activeCountries.length} {activeCountries.length === 1 ? "country" : "countries"} active
+            </span>
+          </div>
+
+          <Card>
+            <CardContent className="p-4 text-xs text-ink-700">
+              {activeCountries.length === 0 ? (
+                <p className="font-medium text-clay-alert">
+                  No countries are currently active. Activate at least one country below so users can log in and register.
+                </p>
+              ) : activeCountries.length === 1 ? (
+                <p>
+                  <span className="font-semibold text-ink-900">Single-country mode ({activeCountries[0].name}):</span>{" "}
+                  Login and registration in the users app are locked to {activeCountries[0].name} ({activeCountries[0].phone_prefix}).
+                  The country selector arrow is hidden and the drawer will not open. Activate another country below to enable the country picker.
+                </p>
+              ) : (
+                <p>
+                  <span className="font-semibold text-ink-900">Multi-country mode ({activeCountries.length} active):</span>{" "}
+                  Login and registration show the country selector drawer with only:{" "}
+                  <span className="font-medium text-ink-900">
+                    {activeCountries.map((country) => `${country.name} (${country.phone_prefix})`).join(", ")}
+                  </span>
+                  .
+                </p>
+              )}
+            </CardContent>
+          </Card>
+
           {countries?.map((c) => (
             <Card key={c.code}>
               <CardContent className="flex flex-wrap items-center justify-between gap-4 p-4">
@@ -82,13 +116,10 @@ export default async function CountriesPage() {
                     {c.currency_code} · {c.phone_prefix}
                   </p>
                   <p className="mt-1 text-xs font-medium text-ink-700">
-                    {c.is_active && c.forex_enabled
-                      ? "Ready · lending and forex live"
-                      : c.is_active
-                        ? "Ready · lending live"
-                        : c.forex_enabled
-                          ? "Partial · forex live, lending off"
-                          : "Not launched"}
+                    {c.is_active
+                      ? "Active · visible in login & registration"
+                      : "Inactive · hidden from login & registration"}
+                    {c.forex_enabled ? " · Forex live" : ""}
                   </p>
                   <p className="mt-1 text-xs text-ink-500">
                     {metricsByCountry.get(c.code)?.users ?? 0} accounts ·{" "}
@@ -96,7 +127,12 @@ export default async function CountriesPage() {
                     {metricsByCountry.get(c.code)?.activeForex ?? 0} active forex requests
                   </p>
                 </div>
-                <CountryToggles code={c.code} isActive={c.is_active} forexEnabled={c.forex_enabled} />
+                <CountryToggles
+                  code={c.code}
+                  isActive={c.is_active}
+                  forexEnabled={c.forex_enabled}
+                  isLastActive={c.is_active && activeCountries.length <= 1}
+                />
               </CardContent>
             </Card>
           ))}

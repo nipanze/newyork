@@ -42,6 +42,22 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ co
   if (readError) return NextResponse.json({ error: readError.message }, { status: 500 });
   if (!current) return NextResponse.json({ error: "Market not found." }, { status: 404 });
 
+  if (is_active === false && current.is_active) {
+    const { count: otherActiveCount, error: countError } = await supabaseAdmin
+      .from("countries")
+      .select("code", { count: "exact", head: true })
+      .eq("is_active", true)
+      .neq("code", current.code);
+
+    if (countError) return NextResponse.json({ error: countError.message }, { status: 500 });
+    if ((otherActiveCount ?? 0) === 0) {
+      return NextResponse.json(
+        { error: "At least one country must remain active for user login and registration." },
+        { status: 409 }
+      );
+    }
+  }
+
   const { error } = await supabaseAdmin.from("countries").update(update).eq("code", code.toUpperCase());
 
   if (error) {

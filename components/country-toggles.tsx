@@ -8,16 +8,18 @@ export function CountryToggles({
   code,
   isActive,
   forexEnabled,
+  isLastActive = false,
 }: {
   code: string;
   isActive: boolean;
   forexEnabled?: boolean;
+  isLastActive?: boolean;
 }) {
   const router = useRouter();
-  const [loading, setLoading] = useState<"lending" | "forex" | null>(null);
+  const [loading, setLoading] = useState<"active" | "forex" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function toggle(field: "is_active" | "forex_enabled", current: boolean | undefined, kind: "lending" | "forex") {
+  async function toggle(field: "is_active" | "forex_enabled", current: boolean | undefined, kind: "active" | "forex") {
     setLoading(kind);
     setError(null);
     try {
@@ -42,10 +44,15 @@ export function CountryToggles({
         <Button
           size="sm"
           variant={isActive ? "confirm" : "outline"}
-          disabled={loading !== null}
-          onClick={() => toggle("is_active", isActive, "lending")}
+          disabled={loading !== null || (isActive && isLastActive)}
+          title={
+            isActive && isLastActive
+              ? "At least one country must remain active for user login and registration."
+              : undefined
+          }
+          onClick={() => toggle("is_active", isActive, "active")}
         >
-          {loading === "lending" ? "…" : isActive ? "Lending live" : "Activate lending"}
+          {loading === "active" ? "Updating…" : isActive ? "Active (Login & App)" : "Activate country"}
         </Button>
         <Button
           size="sm"
@@ -53,7 +60,7 @@ export function CountryToggles({
           disabled={loading !== null}
           onClick={() => toggle("forex_enabled", forexEnabled, "forex")}
         >
-          {loading === "forex" ? "…" : forexEnabled ? "Forex live" : "Activate forex"}
+          {loading === "forex" ? "Updating…" : forexEnabled ? "Forex live" : "Activate forex"}
         </Button>
       </div>
       {error ? <p role="alert" className="max-w-72 text-right text-xs text-rose-600">{error}</p> : null}
