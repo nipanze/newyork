@@ -13236,7 +13236,7 @@ begin
       v_claim.user_id,
       'system',
       'Role qualification approved',
-      'Your qualification for ' || coalesce(nullif(btrim(v_claim.capability_name), ''), v_claim.capability_slug) || ' was approved.',
+      'Your proof was approved for this work/service. Use GOLD for this service, not as a professional title.',
       jsonb_build_object(
         'kind', 'provider_role_qualification_approved',
         'capability_slug', v_claim.capability_slug,
