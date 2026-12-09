@@ -27,12 +27,18 @@ export default async function CategoriesPage() {
   if (countriesError) throw new Error(`Could not load markets: ${countriesError.message}`);
 
   const requestedPostsBySlug: Record<string, number> = {};
+  const categorySlugByLegacyValue = new Map(
+    (categories ?? []).flatMap((category) => [
+      [category.slug.trim().toLowerCase(), category.slug] as [string, string],
+      [category.name.trim().toLowerCase(), category.slug] as [string, string],
+    ])
+  );
   const pageSize = 1000;
   for (let offset = 0; ; offset += pageSize) {
     const { data: requestedPosts, error: requestedPostsError } = await supabase
       .from("needs_requests")
-      .select("category_slug")
-      .not("category_slug", "is", null)
+      .select("category_slug, category")
+      .eq("status", "active")
       .range(offset, offset + pageSize - 1);
 
     if (requestedPostsError) {
@@ -40,11 +46,18 @@ export default async function CategoriesPage() {
     }
 
     for (const post of requestedPosts ?? []) {
-      const categorySlug = post.category_slug;
-      if (typeof categorySlug === "string") {
-        requestedPostsBySlug[categorySlug] =
-          (requestedPostsBySlug[categorySlug] ?? 0) + 1;
-      }
+      const slugMatch =
+        typeof post.category_slug === "string"
+          ? categorySlugByLegacyValue.get(post.category_slug.trim().toLowerCase())
+          : undefined;
+      const nameMatch =
+        typeof post.category === "string"
+          ? categorySlugByLegacyValue.get(post.category.trim().toLowerCase())
+          : undefined;
+      const legacySlug = slugMatch ?? nameMatch;
+      if (!legacySlug) continue;
+      requestedPostsBySlug[legacySlug] =
+        (requestedPostsBySlug[legacySlug] ?? 0) + 1;
     }
 
     if (!requestedPosts || requestedPosts.length < pageSize) break;

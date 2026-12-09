@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
@@ -67,6 +67,21 @@ export function CategoryMarketControl({
     });
   }, [categoryRows]);
 
+  const tierRows = useMemo(
+    () =>
+      ["A", "B", "C"].map((tier) => {
+        const rows = arrangedCategoryRows.filter(
+          (category) => category.verification_tier === tier
+        );
+        const requestedPosts = rows.reduce(
+          (total, category) => total + (requestedPostsBySlug[category.slug] ?? 0),
+          0
+        );
+        return { tier, rows, requestedPosts };
+      }),
+    [arrangedCategoryRows, requestedPostsBySlug]
+  );
+
   const disabledCountriesBySlug = new Map<string, string[]>();
   for (const override of countryOverrides) {
     if (!override.is_enabled) {
@@ -127,74 +142,87 @@ export function CategoryMarketControl({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {arrangedCategoryRows.map((category) => {
-              const disabledCountries = disabledCountriesBySlug.get(category.slug) ?? [];
-              const planSummary =
-                category.allowed_plans.length === 3
-                  ? "All plans"
-                  : category.allowed_plans.length === 0
-                    ? "None"
-                    : category.allowed_plans.join(", ");
-
-              return (
-                <TableRow key={category.slug}>
-                  <TableCell>
-                    <Link
-                      href={`/categories/${category.slug}`}
-                      className="font-medium text-ink-900 hover:underline"
-                    >
-                      {category.icon} {category.name}
-                    </Link>
-                    <p className="font-mono text-[10px] text-ink-500">{category.slug}</p>
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant="neutral">Tier {category.verification_tier}</Badge>
-                  </TableCell>
-                  <TableCell className="text-xs capitalize text-ink-700">
-                    {planSummary}
-                  </TableCell>
-                  <TableCell className="text-xs text-ink-600">
-                    {!category.is_active ? (
-                      <span className="text-ink-400">Hidden globally</span>
-                    ) : disabledCountries.length > 0 ? (
-                      <span>Off in {disabledCountries.join(", ")}</span>
-                    ) : (
-                      <span>All {launchedCount} launched</span>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-xs font-medium text-ink-700">
-                    {requestedPostsBySlug[category.slug] ?? 0}
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant={category.is_active ? "confirm" : "neutral"}>
-                      {category.is_active ? "On" : "Off"}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <div className="flex items-center justify-end gap-2">
-                      <Button
-                        size="sm"
-                        variant={category.is_active ? "outline" : "confirm"}
-                        disabled={loadingSlug !== null}
-                        onClick={() => toggleCategory(category)}
-                      >
-                        {loadingSlug === category.slug
-                          ? "Saving…"
-                          : category.is_active
-                            ? "Turn off"
-                            : "Turn on"}
-                      </Button>
-                      <Link
-                        href={`/categories/${category.slug}`}
-                        className="rounded-md border border-paper-300 px-2.5 py-1 text-xs font-medium text-ink-800 hover:bg-paper-100"
-                      >
-                        Configure →
-                      </Link>
-                    </div>
+            {tierRows.map(({ tier, rows, requestedPosts }) => (
+              <Fragment key={`tier-${tier}`}>
+                <TableRow className="bg-paper-100">
+                  <TableCell colSpan={7} className="py-2 font-semibold text-ink-900">
+                    Tier {tier}
+                    <span className="ml-2 text-xs font-normal text-ink-500">
+                      {rows.length} categories · {requestedPosts} active requested posts
+                    </span>
                   </TableCell>
                 </TableRow>
-              );
-            })}
+                {rows.map((category) => {
+                  const disabledCountries =
+                    disabledCountriesBySlug.get(category.slug) ?? [];
+                  const planSummary =
+                    category.allowed_plans.length === 3
+                      ? "All plans"
+                      : category.allowed_plans.length === 0
+                        ? "None"
+                        : category.allowed_plans.join(", ");
+
+                  return (
+                    <TableRow key={category.slug}>
+                      <TableCell>
+                        <Link
+                          href={`/categories/${category.slug}`}
+                          className="font-medium text-ink-900 hover:underline"
+                        >
+                          {category.icon} {category.name}
+                        </Link>
+                        <p className="font-mono text-[10px] text-ink-500">{category.slug}</p>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="neutral">Tier {category.verification_tier}</Badge>
+                      </TableCell>
+                      <TableCell className="text-xs capitalize text-ink-700">
+                        {planSummary}
+                      </TableCell>
+                      <TableCell className="text-xs text-ink-600">
+                        {!category.is_active ? (
+                          <span className="text-ink-400">Hidden globally</span>
+                        ) : disabledCountries.length > 0 ? (
+                          <span>Off in {disabledCountries.join(", ")}</span>
+                        ) : (
+                          <span>All {launchedCount} launched</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-xs font-medium text-ink-700">
+                        {requestedPostsBySlug[category.slug] ?? 0}
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant={category.is_active ? "confirm" : "neutral"}>
+                          {category.is_active ? "On" : "Off"}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <div className="flex items-center justify-end gap-2">
+                          <Button
+                            size="sm"
+                            variant={category.is_active ? "outline" : "confirm"}
+                            disabled={loadingSlug !== null}
+                            onClick={() => toggleCategory(category)}
+                          >
+                            {loadingSlug === category.slug
+                              ? "Saving…"
+                              : category.is_active
+                                ? "Turn off"
+                                : "Turn on"}
+                          </Button>
+                          <Link
+                            href={`/categories/${category.slug}`}
+                            className="rounded-md border border-paper-300 px-2.5 py-1 text-xs font-medium text-ink-800 hover:bg-paper-100"
+                          >
+                            Configure →
+                          </Link>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </Fragment>
+            ))}
             {!categoryRows.length ? (
               <TableRow>
                 <TableCell colSpan={7} className="py-6 text-center text-xs text-ink-500">
