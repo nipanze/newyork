@@ -174,7 +174,7 @@ export function MarketerCampaignForm({
             {["free", "lender", "pro"].map((plan) => (
               <label key={plan} className="flex items-center gap-1 font-normal">
                 <input type="checkbox" name="eligible_plans" value={plan} defaultChecked={campaign?.eligible_plans.includes(plan) ?? true} />
-                {plan}
+                {plan === "lender" ? "Provider plan" : `${plan[0].toUpperCase()}${plan.slice(1)} plan`}
               </label>
             ))}
           </div>

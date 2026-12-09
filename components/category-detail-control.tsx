@@ -226,7 +226,7 @@ export function CategoryDetailControl({
                     onChange={() => togglePlan(plan)}
                     className="accent-ink-800"
                   />
-                  {plan}
+                  {plan === "lender" ? "Provider plan" : plan === "pro" ? "Pro plan" : "Free plan"}
                 </label>
               ))}
             </div>

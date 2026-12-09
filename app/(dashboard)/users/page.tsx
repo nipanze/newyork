@@ -101,7 +101,7 @@ export default async function UsersPage({
               options: [
                 { label: "All plans", value: "" },
                 { label: "Free", value: "free" },
-                { label: "Lender", value: "lender" },
+                { label: "Provider plan", value: "lender" },
                 { label: "Pro", value: "pro" },
               ],
             },

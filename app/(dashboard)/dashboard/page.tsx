@@ -302,7 +302,7 @@ export default async function DashboardOverviewPage({
             </CardHeader>
             <CardContent className="grid grid-cols-3 gap-3 pt-0 text-sm">
               <MiniStat label="Free" value={planCounts.free} />
-              <MiniStat label="Lender" value={planCounts.lender} />
+              <MiniStat label="Provider plan" value={planCounts.lender} />
               <MiniStat label="Pro" value={planCounts.pro} />
             </CardContent>
           </Card>

@@ -68,7 +68,7 @@ export function SubscriptionPricingManager({
               Subscription Fee & Pricing Control
             </CardTitle>
             <CardDescription className="text-xs text-ink-500 mt-1">
-              Configure monthly Lender and Pro subscription pricing for every active currency market.
+              Configure monthly Provider plan and Pro subscription pricing for every active currency market.
             </CardDescription>
           </div>
           <Input
@@ -213,7 +213,7 @@ function MarketPricingRow({
         {/* Lender Plan Price Box */}
         <div className="flex flex-col gap-1.5 p-3 rounded-lg border border-paper-200 bg-white">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-ink-700">Lender Plan / Mo</span>
+            <span className="text-xs font-medium text-ink-700">Provider plan / Mo</span>
             <span className="text-xs font-mono font-semibold text-amber-700">
               {formatCurrency(lenderDraft)}
             </span>

@@ -229,7 +229,7 @@ export function CountryDetailControl({
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-xs font-medium text-ink-700" htmlFor="lender-price">
-                Lender monthly price ({country.currency_code})
+                Provider plan monthly price ({country.currency_code})
               </label>
               {lenderUpdatedAt && (
                 <span className="text-[11px] text-ink-400">

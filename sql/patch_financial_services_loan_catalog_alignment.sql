@@ -75,5 +75,14 @@ update public.loan_product_categories
 set is_active = false
 where slug in ('agricultural', 'education', 'lifestyle');
 
+-- Retire the old picker rows completely after products and coverage have been
+-- moved. Leaving inactive rows in the public lookup tables still exposes
+-- duplicate categories to clients that do not filter is_active consistently.
+delete from public.loan_product_purposes
+where category_slug in ('agricultural', 'education', 'lifestyle');
+
+delete from public.loan_product_categories
+where slug in ('agricultural', 'education', 'lifestyle');
+
 notify pgrst, 'reload schema';
 commit;

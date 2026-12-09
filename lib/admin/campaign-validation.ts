@@ -57,7 +57,7 @@ export function validateCampaignInput(value: unknown): { data?: CampaignInput; e
     !Array.isArray(eligiblePlans) ||
     eligiblePlans.some((plan) => !ELIGIBLE_PLANS.includes(plan as (typeof ELIGIBLE_PLANS)[number]))
   ) {
-    return { error: "Eligible plans must be selected from Free, Lender, or Pro." };
+    return { error: "Eligible plans must be selected from Free, Provider plan, or Pro." };
   }
   if (eligiblePlans.length === 0) return { error: "Select at least one eligible plan." };
 
