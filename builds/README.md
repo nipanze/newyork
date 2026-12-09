@@ -405,6 +405,7 @@ is not persisted as an offline-first store.
 ## 4.1 Single Source for Provider Capabilities
 Provider Services is the single place where a user declares what they provide across all marketplace modules (Needs, Loans, Forex):
 - **Provider Services financial capabilities** remain in Provider Services only; `financial_services` is not an active Needs category. Loans and Forex continue as standalone modules.
+- The Loans & Financing catalog uses the same four groups shown in Provider Services: Personal Financing, Business Financing, Asset Financing, and Property Financing. Apply `sql/patch_financial_services_loan_catalog_alignment.sql` after `sql/patch.sql` to migrate legacy loan products and retire duplicate categories.
 - **Multi-Category Capabilities**: Users can hold capabilities across multiple categories simultaneously (e.g. Loan Services + Forex / Currency Exchange + Business Consulting + Excavator Hire).
 - **Service vs Professional Identity Separation**:
   - **Service**: What the provider offers (e.g., Loan Services, Forex / Currency Exchange).

@@ -48,12 +48,14 @@ export default async function CategoryDetailPage({
       ? (supabase as any)
           .from("loan_product_categories")
           .select("slug, name, sort_order, is_active")
+          .in("slug", ["personal", "business", "asset_financing", "property"])
           .order("sort_order")
       : Promise.resolve({ data: [], error: null }),
     isLoansCategory
       ? (supabase as any)
           .from("loan_product_purposes")
           .select("category_slug, slug, name, sort_order, is_active")
+          .in("category_slug", ["personal", "business", "asset_financing", "property"])
           .order("sort_order")
       : Promise.resolve({ data: [], error: null }),
     isForexCategory
