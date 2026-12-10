@@ -9,7 +9,18 @@
 
 export type AccountStatus = "active" | "suspended" | "pending_verification" | "deactivated";
 export type KycStatus = "not_submitted" | "pending" | "approved" | "rejected" | "expired";
-export type SubscriptionPlan = "free" | "lender" | "pro";
+/** Database values are retained; `lender` is the legacy Provider plan key. */
+export const SUBSCRIPTION_PLANS = ["free", "lender", "pro"] as const;
+export type SubscriptionPlan = (typeof SUBSCRIPTION_PLANS)[number];
+export const SUBSCRIPTION_PLAN_LABELS: Record<SubscriptionPlan, string> = {
+  free: "Free",
+  lender: "Provider",
+  pro: "Pro",
+};
+export function getSubscriptionPlanLabel(plan: unknown): string {
+  const knownPlan = SUBSCRIPTION_PLANS.find((candidate) => candidate === plan);
+  return knownPlan ? SUBSCRIPTION_PLAN_LABELS[knownPlan] : "Unknown";
+}
 export type SubscriptionStatus = "active" | "expired" | "cancelled" | "grace_period";
 export type LoanStatus = "active" | "contracted" | "expired" | "cancelled";
 export type OfferStatus = "pending" | "accepted" | "rejected" | "withdrawn" | "expired";

@@ -3,10 +3,14 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import type { AccountStatus, SubscriptionPlan } from "@/lib/types";
+import {
+  SUBSCRIPTION_PLAN_LABELS,
+  SUBSCRIPTION_PLANS,
+  type AccountStatus,
+  type SubscriptionPlan,
+} from "@/lib/types";
 
 const STATUS_OPTIONS: AccountStatus[] = ["active", "suspended", "pending_verification", "deactivated"];
-const PLAN_OPTIONS: SubscriptionPlan[] = ["free", "lender", "pro"];
 
 export function AccountActions({
   userId,
@@ -83,7 +87,7 @@ export function AccountActions({
           Subscription plan
         </p>
         <div className="flex flex-wrap gap-2">
-          {PLAN_OPTIONS.map((plan) => (
+          {SUBSCRIPTION_PLANS.map((plan) => (
             <Button
               key={plan}
               size="sm"
@@ -91,7 +95,7 @@ export function AccountActions({
               disabled={loading || plan === currentPlan}
               onClick={() => updatePlan(plan)}
             >
-              {plan}
+              {SUBSCRIPTION_PLAN_LABELS[plan]}
             </Button>
           ))}
         </div>

@@ -1,7 +1,8 @@
 import { CAMPAIGN_STATUS_OPTIONS } from "@/lib/admin/marketers";
+import { SUBSCRIPTION_PLANS } from "@/lib/types";
 
 const REWARD_TYPES = ["fixed", "tiered", "manual"] as const;
-const ELIGIBLE_PLANS = ["free", "lender", "pro"] as const;
+const ELIGIBLE_PLANS = SUBSCRIPTION_PLANS;
 
 export type CampaignInput = {
   name: string;

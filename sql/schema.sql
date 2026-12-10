@@ -27,7 +27,7 @@
 -- Non-custodial peer-to-peer loan listing marketplace.
 -- Uganda-first, architected for the full East African Community (EAC) on one
 -- shared schema. Basic borrowing is free. Premium borrowers can suggest terms.
--- Lender bids require a subscription.
+-- Loan bids require an active Provider or Pro subscription.
 -- Platform NEVER holds, tracks, or processes money between borrower and lender.
 -- Contact details are revealed only after a locked contract is generated.
 --
@@ -132,6 +132,8 @@ CREATE TYPE employment_type_enum AS ENUM (
 CREATE TYPE subscription_plan_enum AS ENUM (
     'free', 'lender', 'pro'
 );
+-- `lender` is the legacy stored identifier for the public Provider plan.
+-- Keep it to preserve existing subscriptions and entitlement checks.
 
 CREATE TYPE subscription_status_enum AS ENUM (
     'active', 'expired', 'cancelled', 'grace_period'
@@ -429,9 +431,9 @@ INSERT INTO system_settings (setting_key, setting_value, setting_type, category,
     ('max_loan_amount',         '50000000', 'number',  'limits',      'Maximum loan request amount, in the request''s own currency (global default)', TRUE),
     ('min_offer_amount',        '100000',   'number',  'limits',      'Minimum offer amount per lender, in the listing''s own currency (global default)', TRUE),
     ('max_concurrent_requests', '2',        'number',  'limits',      'Legacy fallback maximum active loan requests per borrower', TRUE),
-    ('max_active_requests_free',   '2',     'number',  'limits',      'Maximum active loan requests for Free subscribers',      TRUE),
-    ('max_active_requests_lender', '5',     'number',  'limits',      'Maximum active loan requests for Lender subscribers',    TRUE),
-    ('max_active_requests_pro',    '15',    'number',  'limits',      'Maximum active loan requests for Pro subscribers',       TRUE),
+    ('max_active_requests_free',   '3',     'number',  'limits',      'Maximum active requests across Loans and Needs for Free subscribers', TRUE),
+    ('max_active_requests_lender', '8',     'number',  'limits',      'Maximum active requests across Loans and Needs for Provider subscribers (legacy lender setting key)', TRUE),
+    ('max_active_requests_pro',    '20',    'number',  'limits',      'Maximum active requests across Loans and Needs for Pro subscribers', TRUE),
     ('listing_duration_days',   '30',       'number',  'marketplace', 'Default days a loan request stays active before expiry', TRUE),
     ('forex_listing_duration_days', '7',      'number',  'marketplace', 'Default days a forex request stays active before expiry', TRUE),
     ('needs_default_duration_machinery_equipment_days', '14', 'number', 'marketplace', 'Default days for Machinery & Equipment needs requests', TRUE),
@@ -451,7 +453,8 @@ INSERT INTO system_settings (setting_key, setting_value, setting_type, category,
 -- ============================================
 -- TABLE: subscriptions
 -- Free plan → browse + post requests (no cost).
--- Lender plan → make offers (paid subscription required).
+-- Provider plan → make offers (paid subscription required).
+-- Its stored enum value remains the legacy identifier `lender`.
 -- v5.0: amount_ugx renamed to amount_minor_units — currency is implied by
 -- the subscriber's profiles.country, not hardcoded to UGX. Same plan tiers
 -- and capabilities in every market; only the price differs.
@@ -475,7 +478,7 @@ CREATE TABLE subscriptions (
 
 COMMENT ON TABLE  subscriptions IS
 'One active subscription per user. free = no cost, browse and post requests.
- lender or pro plan required to make offers. amount_minor_units is only meaningful
+ Provider (stored as `lender`) or Pro plan required to make offers. amount_minor_units is only meaningful
  alongside the subscriber''s profiles.country -> countries.currency_code; the plan
  tiers themselves are identical across every market, only the price is localized.';
 
@@ -626,7 +629,7 @@ CREATE INDEX idx_lr_country_status ON loan_requests (country, status);
 
 -- ============================================
 -- TABLE: loan_offers  (lender offers on a borrower request)
--- Lenders must have an active lender/pro subscription to make offers.
+-- Loan offer makers must have an active Provider/pro subscription to make offers.
 -- Lender identity is hidden from the borrower until the offer is accepted.
 -- v5.0: deliberately gets NO country column. An offer's country is always
 -- its parent request's country, read through request_id -> loan_requests.
@@ -2079,13 +2082,13 @@ BEGIN
             USING ERRCODE = 'P0013';
     END IF;
 
-    -- Lender or Pro subscription required to make bids
+    -- Provider or Pro subscription required to make bids
     SELECT plan INTO v_plan
     FROM subscriptions
     WHERE user_id = NEW.lender_id AND status = 'active';
 
     IF v_plan NOT IN ('lender', 'pro') THEN
-        RAISE EXCEPTION 'NIPANZE_SUBSCRIPTION_REQUIRED: A Lender or Pro subscription is required to make bids.'
+        RAISE EXCEPTION 'NIPANZE_SUBSCRIPTION_REQUIRED: A Provider or Pro subscription is required to make bids.'
             USING ERRCODE = 'P0014';
     END IF;
 
@@ -3030,7 +3033,7 @@ BEGIN
         'African Community, Uganda-first. Unified marketplace: no stored borrower/lender role, '
         'capability comes from subscription_plan. Country is explicit, indexed, and locked at '
         'creation for listings; trust signals are global, not per-country. Borrowing is free. '
-        'Lender offers require a subscription. Contact revealed only after offer acceptance. '
+        'Loan offers require a Provider subscription. Contact revealed only after offer acceptance. '
         'Platform never holds or tracks funds between borrower and lender, in any market.');
 END $$;
 
@@ -3549,7 +3552,7 @@ ON CONFLICT (setting_key, COALESCE(country, '__global__')) DO NOTHING;
 -- ============================================
 -- PART 2 — FOREX MODULE (Stage 4.7)
 -- Mirrors the loan_requests / loan_offers / agreements / contact_reveals
--- pattern exactly: free to post, Lender+ to offer, Pro-only preferred rate,
+-- pattern exactly: free to post, Provider+ to offer, Pro-only preferred rate,
 -- locked bidding, country copied+frozen at insert, no country column on
 -- offers (read through the parent request).
 -- ============================================
@@ -3873,7 +3876,7 @@ BEGIN
     WHERE user_id = NEW.offer_maker_id AND status = 'active';
 
     IF v_plan IS NULL OR v_plan NOT IN ('lender', 'pro') THEN
-        RAISE EXCEPTION 'NIPANZE_SUBSCRIPTION_REQUIRED: A Lender or Pro subscription is required to make forex offers.'
+        RAISE EXCEPTION 'NIPANZE_SUBSCRIPTION_REQUIRED: A Provider or Pro subscription is required to make forex offers.'
             USING ERRCODE = 'P0113';
     END IF;
 
@@ -4905,7 +4908,7 @@ BEGIN
         '(Loans, Forex) on one shared schema, auth, subscription_plan, trust system, and '
         'selective-transparency machinery. Country is explicit, indexed, and locked at creation '
         'for both loan and forex listings; trust signals are global across every market AND both '
-        'modules. Posting is free on either module. Making offers requires a Lender/Pro '
+        'modules. Posting is free on either module. Making offers requires a Provider/Pro '
         'subscription. Contact revealed only after offer acceptance. Platform never holds, '
         'converts, or tracks funds or currency between matched users, in any market, on either module.');
 END $$;
@@ -5076,7 +5079,7 @@ COMMENT ON FUNCTION public.handle_new_auth_user IS
 --      for a UGX → KES demo pair, matching "Uganda can go live for forex
 --      independently of other markets" from BUILD_PLAN.md.
 --   2. Adds the two forex-specific test accounts named in BUILD_PLAN.md's
---      Test Accounts table: mutesi.grace@gmail.com (UG, Lender) and
+--      Test Accounts table: mutesi.grace@gmail.com (UG, Provider plan) and
 --      nonparticipant.tester@gmail.com (UG, Free).
 --   3. Seeds one ACTIVE UGX → KES forex_request (mutesi.grace) with two
 --      pending offers from existing UG lenders — for selective-transparency
@@ -5849,7 +5852,7 @@ ORDER BY listings DESC, pair;
 
 -- ============================================
 -- PATCH: Subscription Pricing Per Currency / Market
--- Allows admin to configure monthly subscription fees (lender, pro)
+-- Allows admin to configure monthly subscription fees (Provider stored as lender, Pro)
 -- for every active or supported currency market.
 -- ============================================
 
@@ -5866,7 +5869,7 @@ CREATE TABLE IF NOT EXISTS public.subscription_prices (
 );
 
 COMMENT ON TABLE public.subscription_prices IS
-'Stores country/currency specific pricing for paid subscription plans (lender, pro). Admin managed.';
+'Stores country/currency specific pricing for paid subscription plans (Provider stored as lender, Pro). Admin managed.';
 
 -- Indexes
 CREATE INDEX IF NOT EXISTS idx_subscription_prices_country ON public.subscription_prices (country_code);
@@ -7099,9 +7102,9 @@ COMMIT;
 
 -- Plan-based active loan request limits.
 -- Policy:
---   Free   = 2 active loan requests
---   Lender = 5 active loan requests
---   Pro    = 15 active loan requests
+--   Free   = 3 active loan requests
+--   Provider = 8 active loan requests (stored as legacy value `lender`)
+--   Pro    = 20 active loan requests
 --
 -- Only status = 'active' counts. Contracted, expired, and cancelled requests
 -- free up capacity automatically.
@@ -7116,9 +7119,9 @@ INSERT INTO system_settings (
   is_public
 )
 VALUES
-  ('max_active_requests_free', NULL, '2', 'number', 'limits', 'Maximum active loan requests for Free subscribers', TRUE),
-  ('max_active_requests_lender', NULL, '5', 'number', 'limits', 'Maximum active loan requests for Lender subscribers', TRUE),
-  ('max_active_requests_pro', NULL, '15', 'number', 'limits', 'Maximum active loan requests for Pro subscribers', TRUE)
+  ('max_active_requests_free', NULL, '3', 'number', 'limits', 'Maximum active requests across Loans and Needs for Free subscribers', TRUE),
+  ('max_active_requests_lender', NULL, '8', 'number', 'limits', 'Maximum active requests across Loans and Needs for Provider subscribers (legacy lender setting key)', TRUE),
+  ('max_active_requests_pro', NULL, '20', 'number', 'limits', 'Maximum active requests across Loans and Needs for Pro subscribers', TRUE)
 ON CONFLICT (setting_key, COALESCE(country, '__global__')) DO UPDATE
 SET setting_value = EXCLUDED.setting_value,
     setting_type = EXCLUDED.setting_type,
@@ -9195,7 +9198,7 @@ BEGIN
     WHERE user_id = NEW.lender_id AND status = 'active';
 
     IF v_plan NOT IN ('lender', 'pro') THEN
-        RAISE EXCEPTION 'NIPANZE_SUBSCRIPTION_REQUIRED: A Lender or Pro subscription is required to make bids.'
+        RAISE EXCEPTION 'NIPANZE_SUBSCRIPTION_REQUIRED: A Provider or Pro subscription is required to make bids.'
             USING ERRCODE = 'P0014';
     END IF;
 
@@ -9382,7 +9385,7 @@ BEGIN
     WHERE user_id = NEW.offer_maker_id AND status = 'active';
 
     IF v_plan NOT IN ('lender', 'pro') THEN
-        RAISE EXCEPTION 'NIPANZE_SUBSCRIPTION_REQUIRED: A Lender or Pro subscription is required to make forex offers.'
+        RAISE EXCEPTION 'NIPANZE_SUBSCRIPTION_REQUIRED: A Provider or Pro subscription is required to make forex offers.'
             USING ERRCODE = 'P0014';
     END IF;
 
@@ -11401,7 +11404,7 @@ insert into public.system_settings (setting_key, setting_value, setting_type, ca
 values
   ('needs_free_offers_per_month', '3', 'number', 'needs', 'Free subscription plan monthly offer cap on Needs', false),
   ('max_active_needs_free', '3', 'number', 'needs', 'Max active Needs for free plan', false),
-  ('max_active_needs_lender', '8', 'number', 'needs', 'Max active Needs for lender plan', false),
+  ('max_active_needs_lender', '8', 'number', 'needs', 'Max active Needs for Provider plan (legacy lender setting key)', false),
   ('max_active_needs_pro', '20', 'number', 'needs', 'Max active Needs for pro plan', false),
   ('needs_default_duration_machinery_equipment_days', '14', 'number', 'marketplace', 'Default days for Machinery & Equipment needs requests', true),
   ('needs_default_duration_professional_services_days', '14', 'number', 'marketplace', 'Default days for Professional Services needs requests', true),

@@ -16,6 +16,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatDateTime } from "@/lib/utils";
+import { SUBSCRIPTION_PLAN_LABELS } from "@/lib/types";
 
 type CountryDetail = {
   code: string;
@@ -118,7 +119,9 @@ export function CountryDetailControl({
       if (!response.ok) throw new Error(result.error ?? "Could not update subscription price.");
       if (plan === "lender") setSavedLenderPrice(parsed);
       else setSavedProPrice(parsed);
-      setNotice(`Saved ${plan} price (${country.currency_code} ${parsed.toLocaleString()}).`);
+      setNotice(
+        `Saved ${SUBSCRIPTION_PLAN_LABELS[plan]} price (${country.currency_code} ${parsed.toLocaleString()}).`
+      );
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update subscription price.");

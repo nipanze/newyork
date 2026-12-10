@@ -21,6 +21,7 @@ import {
   type DashboardSearchParams,
 } from "@/lib/dashboard-filters";
 import { searchAdminAccounts } from "@/lib/admin/account-search";
+import { SUBSCRIPTION_PLAN_LABELS } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -101,7 +102,7 @@ export default async function UsersPage({
               options: [
                 { label: "All plans", value: "" },
                 { label: "Free", value: "free" },
-                { label: "Provider plan", value: "lender" },
+                { label: SUBSCRIPTION_PLAN_LABELS.lender, value: "lender" },
                 { label: "Pro", value: "pro" },
               ],
             },
@@ -164,7 +165,7 @@ export default async function UsersPage({
                 </TableCell>
                 <TableCell className="text-ink-600">{p.email ?? "—"}</TableCell>
                 <TableCell>{p.country}</TableCell>
-                <TableCell className="capitalize">{p.plan}</TableCell>
+                <TableCell>{SUBSCRIPTION_PLAN_LABELS[p.plan]}</TableCell>
                 <TableCell>
                   <Badge variant={p.kyc_status === "approved" ? "confirm" : p.kyc_status === "pending" ? "signal" : "neutral"}>
                     {p.kyc_status.replace("_", " ")}

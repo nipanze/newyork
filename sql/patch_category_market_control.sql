@@ -348,7 +348,8 @@ SELECT
   ta.rating_avg AS trust_rating_avg,
   ta.review_count AS trust_review_count,
   ta.completed_deals_count AS trust_completed_deals_count,
-  COALESCE(ta.completed_deals_count > 1, FALSE) AS trust_is_repeat_participant
+  COALESCE(ta.completed_deals_count > 1, FALSE) AS trust_is_repeat_participant,
+  nr.request_type
 FROM public.needs_requests nr
 LEFT JOIN public.need_categories nc ON nc.slug = nr.category_slug
 LEFT JOIN public.profiles p ON p.id = nr.requester_id
@@ -686,7 +687,7 @@ BEGIN
   END IF;
   IF p_allowed_plans IS NOT NULL
      AND NOT (p_allowed_plans <@ ARRAY['free', 'lender', 'pro']::TEXT[]) THEN
-    RAISE EXCEPTION 'Allowed plans must contain only free, lender, and pro.';
+    RAISE EXCEPTION 'Allowed plans must contain only Free, Provider, and Pro.';
   END IF;
 
   SELECT * INTO v_before

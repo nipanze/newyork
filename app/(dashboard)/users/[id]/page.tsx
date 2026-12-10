@@ -7,6 +7,7 @@ import { formatAmount, formatDateTime } from "@/lib/utils";
 import { notFound } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
 import Link from "next/link";
+import { getSubscriptionPlanLabel } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -83,7 +84,10 @@ export default async function UserDetailPage({ params }: { params: Promise<{ id:
                 label="Monthly income"
                 value={formatAmount(profile.monthly_income, profile.income_currency)}
               />
-              <Field label="Plan" value={subscription?.plan ?? "free"} />
+              <Field
+                label="Subscription Plan"
+                value={getSubscriptionPlanLabel(subscription?.plan ?? "free")}
+              />
               <Field label="Free unlocks left" value={String(profile.free_unlocks_remaining)} />
               <Field label="Joined" value={formatDateTime(profile.created_at)} />
             </CardContent>

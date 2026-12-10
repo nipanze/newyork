@@ -21,7 +21,7 @@
 -- mirroring Uganda's role mix so each country's block is a drop-in
 -- parallel of the others:
 --   8 active borrowers (free plan)
---   5 lenders (mix of 'lender' / 'pro' plans)
+--   5 loan-offer makers (mix of Provider / Pro plans; Provider is stored as 'lender')
 --   1 pending_verification borrower (tests the account-status gate)
 --   2 admins (is_admin = TRUE)
 --   1 test user

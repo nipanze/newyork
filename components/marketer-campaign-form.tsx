@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { SUBSCRIPTION_PLAN_LABELS, SUBSCRIPTION_PLANS } from "@/lib/types";
 
 type CampaignDraft = {
   id: string;
@@ -171,10 +172,10 @@ export function MarketerCampaignForm({
         <fieldset className="grid gap-2 text-xs font-medium text-ink-700">
           <legend>Eligible plans</legend>
           <div className="flex flex-wrap gap-4">
-            {["free", "lender", "pro"].map((plan) => (
+            {SUBSCRIPTION_PLANS.map((plan) => (
               <label key={plan} className="flex items-center gap-1 font-normal">
                 <input type="checkbox" name="eligible_plans" value={plan} defaultChecked={campaign?.eligible_plans.includes(plan) ?? true} />
-                {plan === "lender" ? "Provider plan" : `${plan[0].toUpperCase()}${plan.slice(1)} plan`}
+                {`${SUBSCRIPTION_PLAN_LABELS[plan]} plan`}
               </label>
             ))}
           </div>

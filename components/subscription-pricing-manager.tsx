@@ -6,7 +6,11 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Country, SubscriptionPrice } from "@/lib/types";
+import {
+  Country,
+  SUBSCRIPTION_PLAN_LABELS,
+  SubscriptionPrice,
+} from "@/lib/types";
 import { formatDateTime } from "@/lib/utils";
 
 export function SubscriptionPricingManager({
@@ -176,7 +180,10 @@ function MarketPricingRow({
       if (!res.ok) throw new Error(json.error || "Failed to update price");
 
       onSaved(plan, amount, json.data.updated_at);
-      setMsg({ type: "success", text: `${country.currency_code} ${plan} price saved!` });
+      setMsg({
+        type: "success",
+        text: `${country.currency_code} ${SUBSCRIPTION_PLAN_LABELS[plan]} price saved!`,
+      });
       router.refresh();
     } catch (err: any) {
       setMsg({ type: "error", text: err.message || "Error saving price" });
@@ -210,7 +217,7 @@ function MarketPricingRow({
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 flex-1 max-w-2xl">
-        {/* Lender Plan Price Box */}
+        {/* Provider Plan Price Box */}
         <div className="flex flex-col gap-1.5 p-3 rounded-lg border border-paper-200 bg-white">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-ink-700">Provider plan / Mo</span>

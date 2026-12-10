@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { fetchAllPages } from "@/lib/admin/fetch-all-pages";
+import { SUBSCRIPTION_PLAN_LABELS, type SubscriptionPlan } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -201,7 +202,7 @@ export default async function DashboardOverviewPage({
 
   const planCounts = (subscriptions ?? []).reduce(
     (acc, sub) => {
-      const plan = sub.plan as "free" | "lender" | "pro";
+      const plan = sub.plan as SubscriptionPlan;
       if (plan in acc) acc[plan] += 1;
       return acc;
     },
@@ -302,7 +303,7 @@ export default async function DashboardOverviewPage({
             </CardHeader>
             <CardContent className="grid grid-cols-3 gap-3 pt-0 text-sm">
               <MiniStat label="Free" value={planCounts.free} />
-              <MiniStat label="Provider plan" value={planCounts.lender} />
+              <MiniStat label={SUBSCRIPTION_PLAN_LABELS.lender} value={planCounts.lender} />
               <MiniStat label="Pro" value={planCounts.pro} />
             </CardContent>
           </Card>

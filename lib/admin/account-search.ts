@@ -1,6 +1,11 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { fetchAllPages } from "@/lib/admin/fetch-all-pages";
-import type { AccountStatus, KycStatus, SubscriptionPlan } from "@/lib/types";
+import {
+  SUBSCRIPTION_PLANS,
+  type AccountStatus,
+  type KycStatus,
+  type SubscriptionPlan,
+} from "@/lib/types";
 
 export type AccountSearchFilters = {
   q?: string;
@@ -40,7 +45,7 @@ type AuthUserSummary = {
 };
 
 const VALID_ACCOUNT_STATUSES = new Set(["active", "suspended", "pending_verification", "deactivated"]);
-const VALID_PLANS = new Set(["free", "lender", "pro"]);
+const VALID_PLANS = new Set<string>(SUBSCRIPTION_PLANS);
 const VALID_KYC_STATUSES = new Set(["not_submitted", "pending", "approved", "rejected", "expired"]);
 
 export async function searchAdminAccounts(filters: AccountSearchFilters) {

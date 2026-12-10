@@ -152,15 +152,19 @@ Proposed: **`Home · Markets · ➕ Post · Activity · Account`**
 
 ## 1.5 Edits to existing sections
 
-**Feature access by plan** — add to each row:
+### Subscription plans
 
-| Plan | Add this |
+The public plan names are **Free**, **Provider**, and **Pro**. The database keeps
+`lender` as the legacy internal enum value for Provider; it is not a second plan.
+
+| Plan | Benefits |
 |---|---|
-| 🟢 Free | Post unlimited-per-plan-limit Needs · browse all Needs · accept offers received · make a small number of Need offers per month if you hold a matching capability (default **3/month**, admin-configurable via `system_settings.needs_free_offers_per_month`) |
-| 🔵 Lender | Unlimited Need offers for capabilities you hold |
-| 🟣 Pro | Above + priority placement for your Needs and offers, "Provider verified" review fast-track |
+| 🟢 Free | Existing Free benefits: browse Loans, Forex and Needs; post within Free limits; receive and accept offers. |
+| 🔵 Provider | Everything in Free; up to 8 active requests; respond to Needs with full terms; category alerts; up to 10 active responses; make offers with full terms; see offer details where participating. |
+| 🟣 Pro | Everything in Provider; up to 20 active requests; unlimited active responses; priority visibility and first-position responses; advanced filters, response insights, preferred loan terms and Forex rates, and advanced trust insights. |
 
-> **Open decision:** the plan is called "Lender" but now unlocks offers for a visa agent or truck owner. Either rename it (e.g. "Offers") or keep the internal enum value `lender` and change only the display label. Not blocking; the schema keeps `subscription_plan_enum` unchanged.
+Configured prices and server-side entitlements remain unchanged. Internal settings, RPCs, and
+existing subscriptions may still use the legacy identifier `lender`.
 
 **Marketplace Feed & Listing Design** — filter row becomes `For You · All · Loans · Forex · Needs`. Add a card spec:
 
@@ -336,7 +340,7 @@ Launch with **Machinery, Professional Services, Transport, Products** first. Ena
 
 - Anon cannot read `requester_id` from `needs_requests`.
 - A user without a capability in the category cannot offer (`P0203`).
-- Free user's 4th offer in a month is rejected; Lender's is not.
+- Free user's 4th offer in a month is rejected; Provider's is not.
 - Non-participant sees only count + tier; offer-maker sees competing terms anonymized; owner sees all.
 - Accepting one offer rejects the others and sets the need `matched`.
 - A user cannot change their own `verification_level`.

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { SUBSCRIPTION_PLAN_LABELS, SUBSCRIPTION_PLANS } from "@/lib/types";
 import {
   Table,
   TableBody,
@@ -42,7 +43,7 @@ type Capability = {
   is_active: boolean;
 };
 
-const PLANS = ["free", "lender", "pro"] as const;
+const PLANS = SUBSCRIPTION_PLANS;
 
 export function CategoryDetailControl({
   category: initialCategory,
@@ -246,7 +247,7 @@ export function CategoryDetailControl({
                     onChange={() => togglePlan(plan)}
                     className="accent-ink-800"
                   />
-                  {plan === "lender" ? "Provider plan" : plan === "pro" ? "Pro plan" : "Free plan"}
+                  {`${SUBSCRIPTION_PLAN_LABELS[plan]} plan`}
                 </label>
               ))}
             </div>

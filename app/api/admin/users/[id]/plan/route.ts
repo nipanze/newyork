@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/supabase/require-admin";
 import { createAdminClient } from "@/lib/supabase/admin";
-import type { SubscriptionPlan } from "@/lib/types";
+import { SUBSCRIPTION_PLANS, type SubscriptionPlan } from "@/lib/types";
 
-const VALID_PLANS: SubscriptionPlan[] = ["free", "lender", "pro"];
+const VALID_PLANS: SubscriptionPlan[] = [...SUBSCRIPTION_PLANS];
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const admin = await requireAdmin();

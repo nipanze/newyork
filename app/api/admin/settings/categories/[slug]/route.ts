@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/supabase/require-admin";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { SUBSCRIPTION_PLANS } from "@/lib/types";
 
 export async function PATCH(
   request: Request,
@@ -61,7 +62,7 @@ export async function PATCH(
   if (input.is_active !== undefined && typeof input.is_active !== "boolean") {
     return NextResponse.json({ error: "is_active must be a boolean." }, { status: 400 });
   }
-  const validPlans = ["free", "lender", "pro"] as const;
+  const validPlans = SUBSCRIPTION_PLANS;
   if (
     input.allowed_plans !== undefined &&
     (!Array.isArray(input.allowed_plans) ||
@@ -72,7 +73,7 @@ export async function PATCH(
       ))
   ) {
     return NextResponse.json(
-      { error: "allowed_plans must contain only free, lender, and pro." },
+      { error: "allowed_plans must contain only Free, Provider, and Pro." },
       { status: 400 }
     );
   }

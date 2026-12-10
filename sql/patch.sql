@@ -9803,10 +9803,10 @@ grant select on public.loan_product_categories,public.loan_product_purposes,
 insert into public.system_settings(setting_key,country,setting_value,setting_type,category,description,is_public)
 values
  ('loan_products_max_active_free',null,'1','number','provider','Maximum active loan products for Free provider plan',true),
- ('loan_products_max_active_lender',null,'3','number','provider','Maximum active loan products for Lender provider plan',true),
+ ('loan_products_max_active_lender',null,'3','number','provider','Maximum active loan products for Provider plan (legacy lender setting key)',true),
  ('loan_products_max_active_pro',null,'10','number','provider','Maximum active loan products for Pro provider plan',true),
  ('loan_products_max_featured_free',null,'0','number','provider','Maximum featured loan products for Free provider plan',true),
- ('loan_products_max_featured_lender',null,'1','number','provider','Maximum featured loan products for Lender provider plan',true),
+ ('loan_products_max_featured_lender',null,'1','number','provider','Maximum featured loan products for Provider plan (legacy lender setting key)',true),
  ('loan_products_max_featured_pro',null,'3','number','provider','Maximum featured loan products for Pro provider plan',true)
 on conflict(setting_key,coalesce(country,'__global__')) do nothing;
 

@@ -419,7 +419,7 @@ Make operational configuration safe, visible, and auditable.
 
 ### Subscription pricing
 
-- [x] edit Lender/Pro pricing by country; Free remains the no-subscription default
+- [x] edit Provider/Pro pricing by country; Free remains the no-subscription default
 - [x] validate market currency and whole-number amount
 - [x] show last updated timestamp
 - [x] audit pricing changes

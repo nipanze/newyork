@@ -25,6 +25,11 @@ The two apps share one account model, one Supabase project, and one database sch
 capability is controlled by `subscription_plan`; operational authority is controlled only by
 `profiles.is_admin = TRUE`.
 
+The public subscription names are **Free**, **Provider**, and **Pro**. The database enum remains
+`free | lender | pro` for backward compatibility; dashboard selections and displays map the legacy
+`lender` value to **Provider**. Do not write a separate `provider` enum value or change the existing
+Provider entitlement checks and pricing.
+
 ## What This Portal Controls
 
 - **Overview**: platform KPIs, recent listings, active market count, pending KYC count.
