@@ -60,12 +60,16 @@ export function CategoryMarketControl({
         (tierRank[first.verification_tier] ?? 3) -
         (tierRank[second.verification_tier] ?? 3);
       if (tierDifference !== 0) return tierDifference;
+      const requestedPostsDifference =
+        (requestedPostsBySlug[second.slug] ?? 0) -
+        (requestedPostsBySlug[first.slug] ?? 0);
+      if (requestedPostsDifference !== 0) return requestedPostsDifference;
       if (first.sort_order !== second.sort_order) {
         return first.sort_order - second.sort_order;
       }
       return first.name.localeCompare(second.name);
     });
-  }, [categoryRows]);
+  }, [categoryRows, requestedPostsBySlug]);
 
   const tierRows = useMemo(
     () =>

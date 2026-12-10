@@ -320,6 +320,7 @@ CREATE TABLE profiles (
     employer_name    TEXT,
     monthly_income     BIGINT,
     income_currency    VARCHAR(3) NOT NULL DEFAULT 'UGX',  -- ISO 4217; derived from profiles.country
+    preferred_locale   VARCHAR(5),
     preferred_bank      TEXT,
     institution_type    TEXT CHECK (
         institution_type IS NULL OR
@@ -2723,7 +2724,11 @@ AS $$
 DECLARE
     v_plan TEXT;
 BEGIN
-    SELECT plan::TEXT INTO v_plan
+    SELECT CASE plan::TEXT
+               WHEN 'lender' THEN 'provider'
+               ELSE plan::TEXT
+           END
+    INTO v_plan
     FROM public.subscriptions
     WHERE user_id = auth.uid()
       AND status = 'active'
