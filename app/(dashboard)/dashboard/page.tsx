@@ -259,20 +259,21 @@ export default async function DashboardOverviewPage({
         />
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <StatCard label="Total accounts" value={userCount ?? 0} icon={Users} />
-          <StatCard label="Active accounts" value={activeUserCount ?? 0} icon={BadgeCheck} tone="confirm" />
-          <StatCard label="Suspended accounts" value={suspendedUserCount ?? 0} icon={UserX} tone={suspendedUserCount ? "alert" : "neutral"} />
-          {showLoans ? <StatCard label="Active loan listings" value={activeLoanCount ?? 0} icon={HandCoins} /> : null}
+          <StatCard label="Total accounts" value={userCount ?? 0} icon={Users} href={`/users?${buildQueryString(params, { page: 1 })}`} />
+          <StatCard label="Active accounts" value={activeUserCount ?? 0} icon={BadgeCheck} tone="confirm" href={`/users?${buildQueryString(params, { accountStatus: "active", page: 1 })}`} />
+          <StatCard label="Suspended accounts" value={suspendedUserCount ?? 0} icon={UserX} tone={suspendedUserCount ? "alert" : "neutral"} href={`/users?${buildQueryString(params, { accountStatus: "suspended", page: 1 })}`} />
+          {showLoans ? <StatCard label="Active loan listings" value={activeLoanCount ?? 0} icon={HandCoins} href={`/loans?${buildQueryString(params, { status: "active", page: 1 })}`} /> : null}
           <StatCard
             label="KYC pending review"
             value={pendingKycCount ?? 0}
             icon={ShieldCheck}
             tone={pendingKycCount ? "signal" : "neutral"}
             hint={pendingKycCount ? "Needs attention" : "All caught up"}
+            href={`/kyc?${buildQueryString(params, { status: "pending", page: 1 })}`}
           />
-          <StatCard label="KYC approved" value={approvedKycCount ?? 0} icon={ShieldCheck} tone="confirm" />
-          {showForex ? <StatCard label="Active forex requests" value={forexRequests.count} icon={ArrowLeftRight} /> : null}
-          {showNeeds ? <StatCard label="Active needs requests" value={activeNeedsCount ?? 0} icon={Layers} tone="confirm" /> : null}
+          <StatCard label="KYC approved" value={approvedKycCount ?? 0} icon={ShieldCheck} tone="confirm" href={`/kyc?${buildQueryString(params, { status: "approved", page: 1 })}`} />
+          {showForex ? <StatCard label="Active forex requests" value={forexRequests.count} icon={ArrowLeftRight} href={`/forex?${buildQueryString(params, { status: "active", page: 1 })}`} /> : null}
+          {showNeeds ? <StatCard label="Active needs requests" value={activeNeedsCount ?? 0} icon={Layers} tone="confirm" href={`/needs?${buildQueryString(params, { status: "active", page: 1 })}`} /> : null}
           {showNeeds ? (
             <StatCard
               label="Pending verifications"
@@ -280,19 +281,21 @@ export default async function DashboardOverviewPage({
               icon={BadgeCheck}
               tone={(pendingEvidenceCount ?? 0) + (pendingCompanyCount ?? 0) > 0 ? "signal" : "neutral"}
               hint={(pendingEvidenceCount ?? 0) + (pendingCompanyCount ?? 0) > 0 ? "Review evidence" : "All verified"}
+              href={`/verifications?${buildQueryString(params, { tab: "evidence", status: "pending", page: 1 })}`}
             />
           ) : null}
-          {showNeeds ? <StatCard label="Total capabilities" value={totalCapabilitiesCount ?? 0} icon={Briefcase} /> : null}
-          <StatCard label="Active markets" value={activeCountryCount ?? 0} icon={Globe2} />
-          {showForex ? <StatCard label="Forex markets" value={forexCountryCount ?? 0} icon={Globe2} /> : null}
-          <StatCard label="Active marketers" value={marketerStats.activeMarketers} icon={Megaphone} />
-          <StatCard label="Referrals this month" value={marketerStats.referralsThisMonth} icon={Users} />
-          <StatCard label="Qualified referrals" value={marketerStats.qualifiedThisMonth} icon={BadgeCheck} tone="confirm" />
+          {showNeeds ? <StatCard label="Total capabilities" value={totalCapabilitiesCount ?? 0} icon={Briefcase} href="/settings/capabilities" /> : null}
+          <StatCard label="Active markets" value={activeCountryCount ?? 0} icon={Globe2} href="/countries?tab=status" />
+          {showForex ? <StatCard label="Forex markets" value={forexCountryCount ?? 0} icon={Globe2} href="/countries?tab=status" /> : null}
+          <StatCard label="Active marketers" value={marketerStats.activeMarketers} icon={Megaphone} href="/marketers" />
+          <StatCard label="Referrals this month" value={marketerStats.referralsThisMonth} icon={Users} href={`/marketers/referrals?${buildQueryString(params, { page: 1 })}`} />
+          <StatCard label="Qualified referrals" value={marketerStats.qualifiedThisMonth} icon={BadgeCheck} tone="confirm" href={`/marketers/referrals?${buildQueryString(params, { status: "qualified", page: 1 })}`} />
           <StatCard
             label="Pending marketer payouts"
             value={marketerStats.pendingPayouts}
             icon={Banknote}
             tone={marketerStats.pendingPayouts ? "signal" : "neutral"}
+            href="/marketers/payouts"
           />
         </div>
 
@@ -302,9 +305,21 @@ export default async function DashboardOverviewPage({
               <CardTitle>Subscriptions</CardTitle>
             </CardHeader>
             <CardContent className="grid grid-cols-3 gap-3 pt-0 text-sm">
-              <MiniStat label="Free" value={planCounts.free} />
-              <MiniStat label={SUBSCRIPTION_PLAN_LABELS.lender} value={planCounts.lender} />
-              <MiniStat label="Pro" value={planCounts.pro} />
+              <MiniStat
+                label="Free"
+                value={planCounts.free}
+                href={`/users?${buildQueryString(params, { plan: "free", page: 1 })}`}
+              />
+              <MiniStat
+                label={SUBSCRIPTION_PLAN_LABELS.lender}
+                value={planCounts.lender}
+                href={`/users?${buildQueryString(params, { plan: "lender", page: 1 })}`}
+              />
+              <MiniStat
+                label="Pro"
+                value={planCounts.pro}
+                href={`/users?${buildQueryString(params, { plan: "pro", page: 1 })}`}
+              />
             </CardContent>
           </Card>
 
@@ -559,12 +574,15 @@ function buildReferralCount(
   return query;
 }
 
-function MiniStat({ label, value }: { label: string; value: number }) {
+function MiniStat({ label, value, href }: { label: string; value: number; href: string }) {
   return (
-    <div className="rounded-md border border-paper-200 px-3 py-2">
+    <Link
+      href={href}
+      className="rounded-md border border-paper-200 px-3 py-2 transition-colors hover:border-ink-300 hover:bg-paper-50"
+    >
       <p className="text-xs text-ink-500">{label}</p>
       <p className="font-tabular text-lg font-semibold text-ink-900">{value}</p>
-    </div>
+    </Link>
   );
 }
 
