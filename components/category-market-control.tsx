@@ -64,6 +64,9 @@ export function CategoryMarketControl({
         (requestedPostsBySlug[second.slug] ?? 0) -
         (requestedPostsBySlug[first.slug] ?? 0);
       if (requestedPostsDifference !== 0) return requestedPostsDifference;
+      if (first.is_active !== second.is_active) {
+        return Number(second.is_active) - Number(first.is_active);
+      }
       if (first.sort_order !== second.sort_order) {
         return first.sort_order - second.sort_order;
       }
