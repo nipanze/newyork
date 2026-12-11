@@ -34,7 +34,9 @@ Provider entitlement checks and pricing.
 
 - **Overview**: platform KPIs, recent listings, active market count, pending KYC count.
 - **Accounts**: user lookup, account status, country, subscription plan, admin access, and last sign-in.
-- **Providers**: provider directory with category identities, company profiles, and capability summaries.
+- **Providers**: provider directory with individual/company identities, company profiles,
+  capability verification, active subscription eligibility, activation status, suspension/
+  restoration controls, and activation/subscription history.
 - **Provider categories**: Tier A/B/C verification policy, global availability, per-country overrides,
   and per-category plan access (all plans enabled by default).
 - **Verifications**: review queues for capability evidence, company documents, and role qualifications.
@@ -115,6 +117,13 @@ Admin access is enforced in three layers:
 
 There is no separate dashboard-user table. Admins are normal Nipanze accounts with
 `profiles.is_admin = TRUE`.
+
+Provider activation requires
+`sql/20261212015934_provider_activation_subscription_gating.sql` to be applied to the shared
+Supabase database. The dashboard separates verification approval from activation: evidence and
+company approval mark providers as verified or ready, while Provider/Pro subscription eligibility
+and server-side activation determine whether offers can be made. Administrators can suspend or
+restore individual capabilities through the Provider detail screen.
 
 ## Repo Structure
 

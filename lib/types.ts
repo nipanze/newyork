@@ -293,6 +293,12 @@ export type ProviderCapability = {
   capability_slug: string;
   verification_level: "self_declared" | "provider_verified";
   is_active: boolean;
+  activation_status?: "draft" | "verification_required" | "pending_verification" | "verified" | "subscription_required" | "ready" | "active" | "suspended" | "inactive" | "expired";
+  activated_at?: string | null;
+  deactivated_at?: string | null;
+  deactivation_reason?: string | null;
+  suspended_at?: string | null;
+  suspended_by?: string | null;
   identity_type?: "individual" | "company" | null;
   evidence_url?: string | null;
   verified_by?: string | null;

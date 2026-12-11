@@ -117,7 +117,8 @@ export async function PATCH(request: Request) {
           verification_level: "provider_verified",
           verified_by: admin.user.id,
           verified_at: now,
-          is_active: true,
+          activation_status: "verified",
+          activation_updated_at: now,
         })
         .eq("user_id", submission.user_id)
         .eq("identity_type", "company");
@@ -166,8 +167,8 @@ export async function PATCH(request: Request) {
   const notificationBody =
     decision === "approve"
       ? allApproved
-        ? `${documentLabel} approved. All your company services are now active.`
-        : `${documentLabel} was approved. Approve both registration and licence to activate all company services.`
+        ? `${documentLabel} approved. All required company documents are verified; services are ready for activation.`
+        : `${documentLabel} was approved. Approve both registration and licence to complete company verification.`
       : `${documentLabel} was rejected${rejection_reason?.trim() ? `: ${rejection_reason.trim().slice(0, 180)}` : "."}`;
 
   await supabaseAdmin.from("notifications").insert({

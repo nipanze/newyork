@@ -7,7 +7,9 @@ import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ProviderDocumentViewer } from "@/components/provider-document-viewer";
 import { ProviderReviewActions } from "@/components/provider-review-actions";
+import { ProviderActivationActions } from "@/components/provider-activation-actions";
 import { formatDateTime } from "@/lib/utils";
+import { getSubscriptionPlanLabel } from "@/lib/types";
 import { ArrowLeft, Building2, User, ShieldCheck } from "lucide-react";
 
 export const dynamic = "force-dynamic";
@@ -48,6 +50,9 @@ export default async function ProviderDetailPage({
     { data: presentations },
     { data: capabilities },
     { data: companySubmissions },
+    { data: subscriptions },
+    { data: activationHistory },
+    { data: kyc },
   ] = await Promise.all([
     supabase
       .from("provider_category_profiles")
@@ -74,7 +79,29 @@ export default async function ProviderDetailPage({
       .from("provider_company_verification_submissions")
       .select("*, need_categories ( name, icon )")
       .eq("user_id", id),
+    supabase
+      .from("subscriptions")
+      .select("*")
+      .eq("user_id", id)
+      .order("created_at", { ascending: false })
+      .limit(1),
+    supabase
+      .from("provider_activation_history")
+      .select("*")
+      .eq("user_id", id)
+      .order("created_at", { ascending: false })
+      .limit(20),
+    supabase
+      .from("kyc_verifications")
+      .select("status, submitted_at, reviewed_at, expires_at")
+      .eq("user_id", id)
+      .maybeSingle(),
   ]);
+
+  const subscription = subscriptions?.[0] ?? null;
+  const subscriptionActive =
+    subscription?.status === "active" &&
+    (!subscription.expires_at || new Date(subscription.expires_at).getTime() > Date.now());
 
   return (
     <div className="flex-1 space-y-6 p-6">
@@ -101,7 +128,7 @@ export default async function ProviderDetailPage({
       />
 
       {/* Overview Cards */}
-      <div className="grid gap-4 md:grid-cols-4">
+      <div className="grid gap-4 md:grid-cols-5">
         <Card>
           <CardContent className="pt-6">
             <span className="text-xs font-medium text-ink-500">Account Status</span>
@@ -141,6 +168,27 @@ export default async function ProviderDetailPage({
             <p className="mt-2 text-xl font-bold text-teal-confirm">
               {capabilities?.filter((c) => c.verification_level === "provider_verified").length ?? 0}
             </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent className="pt-6">
+            <span className="text-xs font-medium text-ink-500">Subscription Eligibility</span>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <Badge variant={subscriptionActive ? "confirm" : "neutral"}>
+                {subscriptionActive
+                  ? getSubscriptionPlanLabel(subscription?.plan)
+                  : subscription?.status || "Free"}
+              </Badge>
+              {kyc?.status === "approved" && (
+                <Badge variant="confirm" className="text-[10px]">KYC Approved</Badge>
+              )}
+            </div>
+            {subscription?.expires_at && (
+              <p className="mt-1 text-[11px] text-ink-500">
+                Until {formatDateTime(subscription.expires_at)}
+              </p>
+            )}
           </CardContent>
         </Card>
       </div>
@@ -341,6 +389,7 @@ export default async function ProviderDetailPage({
                 <TableHead>Policy</TableHead>
                 <TableHead>Identity Type</TableHead>
                 <TableHead>Status</TableHead>
+                <TableHead>Activation Status</TableHead>
                 <TableHead>Verification Level</TableHead>
                 <TableHead>Submitted Evidence</TableHead>
                 <TableHead className="w-[280px]">Review Evidence</TableHead>
@@ -349,7 +398,7 @@ export default async function ProviderDetailPage({
             <TableBody>
               {!capabilities?.length ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="py-6 text-center text-xs text-ink-500">
+                  <TableCell colSpan={8} className="py-6 text-center text-xs text-ink-500">
                     No capabilities declared by this provider.
                   </TableCell>
                 </TableRow>
@@ -374,6 +423,22 @@ export default async function ProviderDetailPage({
                       <TableCell>
                         <Badge variant={cap.is_active ? "confirm" : "neutral"}>
                           {cap.is_active ? "Active" : "Inactive"}
+                        </Badge>
+                      </TableCell>
+                      <TableCell>
+                        <Badge
+                          variant={
+                            cap.activation_status === "active"
+                              ? "confirm"
+                              : cap.activation_status === "suspended"
+                                ? "alert"
+                                : cap.activation_status === "expired"
+                                  ? "neutral"
+                                  : "signal"
+                          }
+                          className="capitalize"
+                        >
+                          {(cap.activation_status || "inactive").replace(/_/g, " ")}
                         </Badge>
                       </TableCell>
                       <TableCell>
@@ -439,6 +504,10 @@ export default async function ProviderDetailPage({
                       </TableCell>
                       <TableCell>
                         <div className="space-y-3">
+                          <ProviderActivationActions
+                            capabilityId={cap.id}
+                            activationStatus={cap.activation_status}
+                          />
                           {cap.provider_capability_evidence?.map((evidence: {
                             id: string;
                             status: string;
@@ -467,6 +536,63 @@ export default async function ProviderDetailPage({
                     </TableRow>
                   );
                 })
+              )}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm font-semibold text-ink-900">
+            Activation & Subscription History
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="p-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Action</TableHead>
+                <TableHead>Reason</TableHead>
+                <TableHead>Capability</TableHead>
+                <TableHead>Recorded</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {!activationHistory?.length ? (
+                <TableRow>
+                  <TableCell colSpan={4} className="py-6 text-center text-xs text-ink-500">
+                    No activation history recorded.
+                  </TableCell>
+                </TableRow>
+              ) : (
+                activationHistory.map((entry) => (
+                  <TableRow key={entry.id}>
+                    <TableCell>
+                      <Badge
+                        variant={
+                          entry.action === "suspended"
+                            ? "alert"
+                            : entry.action === "activated" || entry.action === "restored" || entry.action === "renewed"
+                              ? "confirm"
+                              : "neutral"
+                        }
+                        className="capitalize"
+                      >
+                        {entry.action.replace(/_/g, " ")}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-xs text-ink-700">
+                      {entry.reason || "—"}
+                    </TableCell>
+                    <TableCell className="text-xs font-mono text-ink-600">
+                      {entry.provider_capability_id}
+                    </TableCell>
+                    <TableCell className="text-xs text-ink-500">
+                      {formatDateTime(entry.created_at)}
+                    </TableCell>
+                  </TableRow>
+                ))
               )}
             </TableBody>
           </Table>

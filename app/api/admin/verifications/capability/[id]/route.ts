@@ -72,7 +72,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       .from("provider_capabilities")
       .update({
         verification_level: "provider_verified",
-        is_active: true,
+        activation_status: "verified",
+        activation_updated_at: now,
         verified_by: admin.user.id,
         verified_at: now,
       })

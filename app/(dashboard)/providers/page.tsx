@@ -7,6 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { AdminFilterForm } from "@/components/admin-filter-form";
 import { Pagination } from "@/components/pagination";
 import { formatDateTime } from "@/lib/utils";
+import { getSubscriptionPlanLabel } from "@/lib/types";
 import { fetchAllPages } from "@/lib/admin/fetch-all-pages";
 import {
   getPage,
@@ -43,11 +44,11 @@ export default async function ProvidersPage({
     .single();
 
   // Fetch all declared capabilities and category profiles to identify distinct provider users
-  const [allCapabilities, allCatProfiles, allCompanyProfiles] = await Promise.all([
+  const [allCapabilities, allCatProfiles, allCompanyProfiles, allSubscriptions] = await Promise.all([
     fetchAllPages((start, end) =>
       supabase
         .from("provider_capabilities")
-        .select("id, user_id, capability_slug, verification_level, is_active, identity_type")
+        .select("id, user_id, capability_slug, verification_level, is_active, identity_type, activation_status")
         .range(start, end)
     ),
     fetchAllPages((start, end) =>
@@ -60,6 +61,12 @@ export default async function ProvidersPage({
       supabase
         .from("provider_company_profiles")
         .select("user_id, category_slug, company_name, registration_number")
+        .range(start, end)
+    ),
+    fetchAllPages((start, end) =>
+      supabase
+        .from("subscriptions")
+        .select("user_id, plan, status, expires_at")
         .range(start, end)
     ),
   ]);
@@ -86,6 +93,12 @@ export default async function ProvidersPage({
     const list = compProfilesByUser.get(comp.user_id) ?? [];
     list.push(comp);
     compProfilesByUser.set(comp.user_id, list);
+  });
+
+  const subscriptionByUser = new Map<string, any>();
+  (allSubscriptions ?? []).forEach((subscription) => {
+    const existing = subscriptionByUser.get(subscription.user_id);
+    if (!existing) subscriptionByUser.set(subscription.user_id, subscription);
   });
 
   // Collect all provider user IDs
@@ -185,6 +198,8 @@ export default async function ProvidersPage({
                 <TableHead>Active Identities</TableHead>
                 <TableHead>Company Details</TableHead>
                 <TableHead>Capabilities</TableHead>
+                <TableHead>Subscription</TableHead>
+                <TableHead>Activation</TableHead>
                 <TableHead>Joined</TableHead>
                 <TableHead className="text-right">Action</TableHead>
               </TableRow>
@@ -192,7 +207,7 @@ export default async function ProvidersPage({
             <TableBody>
               {providers.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="py-8 text-center text-sm text-ink-500">
+                  <TableCell colSpan={9} className="py-8 text-center text-sm text-ink-500">
                     No providers found matching your criteria.
                   </TableCell>
                 </TableRow>
@@ -201,8 +216,10 @@ export default async function ProvidersPage({
                   const caps = capsByUser.get(p.id) ?? [];
                   const verifiedCaps = caps.filter((c: any) => c.verification_level === "provider_verified");
                   const activeCaps = caps.filter((c: any) => c.is_active);
+                  const suspendedCaps = caps.filter((c: any) => c.activation_status === "suspended");
                   const userCats = catProfilesByUser.get(p.id) ?? [];
                   const userComps = compProfilesByUser.get(p.id) ?? [];
+                  const subscription = subscriptionByUser.get(p.id);
 
                   return (
                     <TableRow key={p.id}>
@@ -259,6 +276,36 @@ export default async function ProvidersPage({
                               {verifiedCaps.length} verified
                             </Badge>
                           )}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        {subscription &&
+                        subscription.status === "active" &&
+                        (!subscription.expires_at || new Date(subscription.expires_at).getTime() > Date.now()) ? (
+                          <Badge variant="confirm" className="text-[10px]">
+                            {getSubscriptionPlanLabel(subscription.plan)}
+                          </Badge>
+                        ) : (
+                          <Badge variant="neutral" className="text-[10px]">
+                            {subscription ? subscription.status : "Free"}
+                          </Badge>
+                        )}
+                        {subscription?.expires_at && (
+                          <p className="mt-1 text-[10px] text-ink-500">
+                            Until {formatDateTime(subscription.expires_at)}
+                          </p>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex flex-wrap gap-1">
+                          <Badge
+                            variant={suspendedCaps.length ? "alert" : activeCaps.length ? "confirm" : "neutral"}
+                            className="text-[10px]"
+                          >
+                            {suspendedCaps.length
+                              ? `${suspendedCaps.length} suspended`
+                              : `${activeCaps.length} active`}
+                          </Badge>
                         </div>
                       </TableCell>
                       <TableCell className="text-xs text-ink-500">
