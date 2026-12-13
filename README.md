@@ -34,12 +34,14 @@ Provider entitlement checks and pricing.
 
 - **Overview**: platform KPIs, recent listings, active market count, pending KYC count.
 - **Accounts**: user lookup, account status, country, subscription plan, admin access, and last sign-in.
-- **Providers**: provider directory with individual/company identities, company profiles,
-  capability verification, active subscription eligibility, activation status, suspension/
-  restoration controls, and activation/subscription history.
+- **Providers**: provider directory with Individual and Business / Organization identities,
+  Company or Organization subtypes, private entity details, capability verification, active
+  subscription eligibility, activation status, suspension/restoration controls, and
+  activation/subscription history.
 - **Provider categories**: Tier A/B/C verification policy, global availability, per-country overrides,
   and per-category plan access (all plans enabled by default).
-- **Verifications**: review queues for capability evidence, company documents, and role qualifications.
+- **Verifications**: review queues for capability evidence, subtype-aware business registration
+  and institutional legitimacy documents, and role qualifications.
 - **KYC review**: pending identity submissions, document viewing, approval, and rejection.
 - **Loans**: loan listing oversight, request detail, offer visibility, cancellation/restoration, and persistent review flags.
 - **Forex**: forex request oversight, cancellation/restoration, and persistent review flags.
@@ -125,6 +127,15 @@ company approval mark providers as verified or ready, while Provider/Pro subscri
 and server-side activation determine whether offers can be made. Administrators can suspend or
 restore individual capabilities through the Provider detail screen.
 
+The configurable point and offer-security changes also require:
+
+- `sql/20261212090000_provider_activation_points.sql`
+- `sql/20261212100000_secure_provider_offer_eligibility.sql`
+- `sql/20261212110000_provider_need_offer_precheck.sql`
+
+The dashboard exposes point allowances, tier costs, required plans, and category activation
+restrictions under Settings → Capability & Verification Policies.
+
 ## Repo Structure
 
 ```text
@@ -175,6 +186,11 @@ message if `forex_requests` is not present yet. The Marketer department displays
 message until `sql/patch_marketer_department.sql` is applied. The base tables must already exist;
 apply the relevant SQL patches in `sql/` as stages are enabled. The full `sql/schema.sql` also
 contains the merged referral schema and demo data for fresh database setup.
+
+Provider detail and verification screens read `entity_subtype` and optional organization details
+from the shared `provider_company_profiles` table. Apply the provider entity subtype migration
+from the Android repository before deploying the client and admin updates; existing rows default
+to Company, and the admin continues to use the existing review workflow.
 
 Referral-code regeneration also requires applying `sql/patch_marketer_admin_ops.sql` after the
 Marketer department patch. This adds an atomic service-role-only database function to update both

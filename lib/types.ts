@@ -42,6 +42,7 @@ export type VerificationPolicy = "open" | "optional_proof" | "required_proof";
 export type EvidenceStatus = "pending" | "approved" | "rejected" | "expired";
 export type CompanyDocStatus = "pending" | "approved" | "rejected";
 export type ProviderType = "individual" | "company" | "both";
+export type ProviderEntitySubtype = "company" | "organization";
 export type CapabilityType = "service" | "role";
 export type NeedRequestStatus = "active" | "matched" | "completed" | "expired" | "cancelled";
 export type NeedOfferStatus = "pending" | "accepted" | "rejected" | "withdrawn" | "expired";
@@ -319,8 +320,14 @@ export type ProviderCategoryProfile = {
 export type ProviderCompanyProfile = {
   user_id: string;
   category_slug: string;
+  entity_subtype?: ProviderEntitySubtype | null;
   company_name: string | null;
   registration_number: string | null;
+  organization_type?: string | null;
+  description?: string | null;
+  contact_email?: string | null;
+  contact_phone?: string | null;
+  representative_position?: string | null;
   team_size: "1-5" | "6-20" | "21-50" | "50+" | null;
   years_in_business: "<1" | "1-2" | "3-5" | "6-10" | "10+" | null;
   service_areas: string[];

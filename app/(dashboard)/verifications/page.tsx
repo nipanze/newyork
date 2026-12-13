@@ -33,6 +33,33 @@ const STATUS_LABEL: Record<string, string> = {
   verified: "Verified",
 };
 
+function providerIdentityLabel(
+  identityType: string | null | undefined,
+  entitySubtype?: string | null
+) {
+  if (identityType === "company") {
+    return `Business / Organization · ${entitySubtype === "organization" ? "Organization" : "Company"}`;
+  }
+  if (identityType === "individual") return "Individual";
+  if (identityType === "both") return "Individual & Business / Organization";
+  return "Provider";
+}
+
+function providerVerifiedLabel(
+  identityType: string | null | undefined,
+  entitySubtype?: string | null
+) {
+  const identityLabel =
+    identityType === "company"
+      ? entitySubtype === "organization"
+        ? "Organization"
+        : "Company"
+      : identityType === "individual"
+        ? "Individual"
+        : "Provider";
+  return `${identityLabel} verified`;
+}
+
 type CompanyVerificationRow = {
   id: string;
   user_id: string;
@@ -46,6 +73,13 @@ type CompanyVerificationRow = {
     | { name: string; icon: string | null }
     | { name: string; icon: string | null }[]
     | null;
+};
+
+type CompanyEntityRow = {
+  user_id: string;
+  category_slug: string;
+  entity_subtype: string | null;
+  organization_type: string | null;
 };
 
 export default async function VerificationsPage({
@@ -205,7 +239,7 @@ export default async function VerificationsPage({
         reject_reason, expires_at, reviewed_at, created_at,
         provider_capabilities!inner (
           id, user_id, capability_slug, verification_level, identity_type,
-          need_capabilities ( name )
+          need_capabilities ( name, category_slug )
         )
       `,
         { count: "exact" }
@@ -244,6 +278,37 @@ export default async function VerificationsPage({
   const profileById = new Map(
     (fetchedProfiles ?? []).map((p) => [p.id, p])
   );
+  const companyEntityByCategory = new Map<string, CompanyEntityRow>();
+  const entityPairs =
+    activeTab === "company"
+      ? companyRows.map((row) => ({
+          userId: row.user_id,
+          categorySlug: row.category_slug,
+        }))
+      : [...evidenceRows, ...roleRows].flatMap((row) => {
+          const providerCapability = row.provider_capabilities;
+          const relation = providerCapability?.need_capabilities;
+          const capability = Array.isArray(relation) ? relation[0] : relation;
+          return providerCapability?.user_id && capability?.category_slug
+            ? [{
+                userId: providerCapability.user_id,
+                categorySlug: capability.category_slug,
+              }]
+            : [];
+        });
+  const companyEntityUserIds = [...new Set(entityPairs.map((pair) => pair.userId))];
+  const companyEntityCategorySlugs = [...new Set(entityPairs.map((pair) => pair.categorySlug))];
+  if (companyEntityUserIds.length > 0 && companyEntityCategorySlugs.length > 0) {
+    const { data: companyEntities, error: companyEntitiesError } = await supabase
+      .from("provider_company_profiles")
+      .select("user_id, category_slug, entity_subtype, organization_type")
+      .in("user_id", companyEntityUserIds)
+      .in("category_slug", companyEntityCategorySlugs);
+    if (companyEntitiesError) throw companyEntitiesError;
+    for (const entity of companyEntities ?? []) {
+      companyEntityByCategory.set(`${entity.user_id}:${entity.category_slug}`, entity);
+    }
+  }
   const companyGroups = [...companyRows.reduce((groups, row) => {
     const key = row.user_id || row.id;
     const group = groups.get(key) ?? [];
@@ -259,7 +324,7 @@ export default async function VerificationsPage({
     <div className="flex-1 space-y-6 p-6">
       <Header
         title="Provider verification review"
-        description="Verify individual capability proof, company documents, and role qualifications per policy."
+        description="Review individual identity, business registration, organization legitimacy, capability proof, and role qualifications per policy."
         adminName={adminProfile?.full_name}
       />
 
@@ -284,13 +349,13 @@ export default async function VerificationsPage({
           <Card className={`transition-colors hover:border-ink-400 ${activeTab === "company" ? "border-ink-800" : ""}`}>
             <CardContent className="pt-6">
               <div className="flex items-center justify-between">
-                <span className="text-sm font-medium text-ink-600">Company Documents</span>
+                <span className="text-sm font-medium text-ink-600">Business / Organization Documents</span>
                 {(pendingCompanyCount ?? 0) > 0 && (
                   <Badge variant="signal">{pendingCompanyCount} Pending</Badge>
                 )}
               </div>
               <p className="mt-2 text-2xl font-bold text-ink-950">{pendingCompanyCount ?? 0}</p>
-              <p className="text-xs text-ink-500">Registration & business licences</p>
+              <p className="text-xs text-ink-500">Business registration & institutional authorization</p>
             </CardContent>
           </Card>
         </Link>
@@ -332,7 +397,7 @@ export default async function VerificationsPage({
                 : "text-ink-600 hover:bg-paper-200"
             }`}
           >
-            Company Docs ({pendingCompanyCount ?? 0})
+            Business / Organization Docs ({pendingCompanyCount ?? 0})
           </Link>
           <Link
             href={`/verifications?tab=roles&status=${statusForTab("roles")}`}
@@ -433,6 +498,11 @@ export default async function VerificationsPage({
                     const userId = row.provider_capabilities?.user_id;
                     const profile = userId ? profileById.get(userId) : null;
                     const capability = row.provider_capabilities?.need_capabilities;
+                    const entity = companyEntityByCategory.get(
+                      `${userId}:${capability?.category_slug}`
+                    );
+                    const identityType =
+                      row.provider_capabilities?.identity_type || row.provider_type;
                     return (
                       <TableRow key={row.id}>
                         <TableCell className="!py-2">
@@ -462,8 +532,8 @@ export default async function VerificationsPage({
                             {capability?.category_slug?.replace(/_/g, " ")}
                           </p>
                         </TableCell>
-                        <TableCell className="capitalize text-xs text-ink-700">
-                          {row.provider_type || "both"}
+                        <TableCell className="text-xs text-ink-700">
+                          {providerIdentityLabel(identityType, entity?.entity_subtype)}
                         </TableCell>
                         <TableCell className="text-xs text-ink-700 font-mono">
                           {row.requirement_key}
@@ -478,7 +548,7 @@ export default async function VerificationsPage({
                         <TableCell>
                           {row.provider_capabilities?.verification_level === "provider_verified" ? (
                             <Badge variant="confirm" className="capitalize">
-                              {row.provider_capabilities.identity_type || row.provider_type || "Provider"} verified
+                              {providerVerifiedLabel(identityType, entity?.entity_subtype)}
                             </Badge>
                           ) : (
                             <span className="text-xs text-ink-400">No badge</span>
@@ -525,7 +595,7 @@ export default async function VerificationsPage({
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Company / User</TableHead>
+                  <TableHead>Entity / User</TableHead>
                   <TableHead>Documents</TableHead>
                 </TableRow>
               </TableHeader>
@@ -533,7 +603,7 @@ export default async function VerificationsPage({
                 {companyGroups.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={2} className="py-8 text-center text-sm text-ink-500">
-                      No company verification submissions found for this filter.
+                      No business or organization verification submissions found for this filter.
                     </TableCell>
                   </TableRow>
                 ) : (
@@ -571,13 +641,37 @@ export default async function VerificationsPage({
                                 const category = Array.isArray(row.need_categories)
                                   ? row.need_categories[0]
                                   : row.need_categories;
+                                const entity = companyEntityByCategory.get(
+                                  `${row.user_id}:${row.category_slug}`
+                                );
+                                const isOrganization =
+                                  entity?.entity_subtype === "organization";
+                                const entityLabel = isOrganization ? "Organization" : "Company";
+                                const documentLabel =
+                                  row.document_type === "business_registration"
+                                    ? isOrganization
+                                      ? "Organization registration / institutional legitimacy"
+                                      : "Business registration certificate"
+                                    : row.document_type === "business_licence"
+                                      ? isOrganization
+                                        ? "Institutional authorization (where applicable)"
+                                        : "Licences or authorization documents"
+                                      : `${entityLabel} verification document`;
                                 return (
                                   <div key={row.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
                                     <span className="min-w-40 text-xs font-medium text-ink-800">
                                       {category?.icon} {category?.name || row.category_slug}
+                                      <span className="ml-1 text-[10px] font-normal text-ink-500">
+                                        · {entityLabel}
+                                      </span>
+                                      {entity?.organization_type && (
+                                        <span className="ml-1 text-[10px] font-normal text-ink-500">
+                                          ({entity.organization_type})
+                                        </span>
+                                      )}
                                     </span>
-                                    <span className="w-36 text-xs capitalize text-ink-600">
-                                      {row.document_type.replace(/_/g, " ")}
+                                    <span className="w-72 text-xs text-ink-600">
+                                      {documentLabel}
                                     </span>
                                     <Badge
                                       variant={STATUS_VARIANT[row.status] || "neutral"}
@@ -653,6 +747,9 @@ export default async function VerificationsPage({
                     const userId = row.provider_capabilities?.user_id;
                     const profile = userId ? profileById.get(userId) : null;
                     const capability = row.provider_capabilities?.need_capabilities;
+                    const entity = companyEntityByCategory.get(
+                      `${userId}:${capability?.category_slug}`
+                    );
                     return (
                       <TableRow key={row.id}>
                         <TableCell>
@@ -695,7 +792,10 @@ export default async function VerificationsPage({
                         <TableCell>
                           {row.provider_capabilities?.verification_level === "provider_verified" ? (
                             <Badge variant="confirm" className="capitalize">
-                              {row.provider_capabilities.identity_type || "Provider"} verified
+                              {providerVerifiedLabel(
+                                row.provider_capabilities.identity_type,
+                                entity?.entity_subtype
+                              )}
                             </Badge>
                           ) : (
                             <span className="text-xs text-ink-400">No badge</span>

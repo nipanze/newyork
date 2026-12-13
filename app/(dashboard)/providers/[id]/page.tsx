@@ -53,6 +53,7 @@ export default async function ProviderDetailPage({
     { data: subscriptions },
     { data: activationHistory },
     { data: kyc },
+    { data: activationPolicy },
   ] = await Promise.all([
     supabase
       .from("provider_category_profiles")
@@ -70,7 +71,7 @@ export default async function ProviderDetailPage({
       .from("provider_capabilities")
       .select(`
         *,
-        need_capabilities ( name, category_slug, verification_policy ),
+        need_capabilities ( name, category_slug, verification_policy, need_categories ( verification_tier ) ),
         provider_capability_evidence ( id, requirement_key, file_url, status, reject_reason, expires_at, created_at ),
         provider_role_qualification_claims ( id, role_slug, qualification_slug, evidence_object_path, status, reject_reason, expires_at, created_at )
       `)
@@ -95,6 +96,11 @@ export default async function ProviderDetailPage({
       .from("kyc_verifications")
       .select("status, submitted_at, reviewed_at, expires_at")
       .eq("user_id", id)
+      .maybeSingle(),
+    supabase
+      .from("provider_activation_policy")
+      .select("individual_allowance, company_allowance, tier_costs")
+      .eq("singleton", true)
       .maybeSingle(),
   ]);
 
@@ -220,6 +226,11 @@ export default async function ProviderDetailPage({
                 </TableRow>
               ) : (
                 categoryProfiles.map((cp) => {
+                  const companyProfile = companyProfiles?.find(
+                    (company) => company.category_slug === cp.category_slug
+                  );
+                  const entitySubtype =
+                    companyProfile?.entity_subtype === "organization" ? "Organization" : "Company";
                   const pres = presentations?.find(
                     (p) => p.category_slug === cp.category_slug && p.identity_type === cp.provider_type
                   );
@@ -234,8 +245,11 @@ export default async function ProviderDetailPage({
                           className="capitalize"
                         >
                           {cp.provider_type === "company" ? <Building2 className="mr-1 h-3 w-3 inline" /> : null}
-                          {cp.provider_type}
+                          {cp.provider_type === "company" ? "Business / Organization" : "Individual"}
                         </Badge>
+                        {cp.provider_type === "company" && (
+                          <p className="mt-1 text-[11px] text-ink-500">{entitySubtype}</p>
+                        )}
                       </TableCell>
                       <TableCell className="text-xs text-ink-700">
                         {pres?.display_name || profile.full_name || "Personal name"}
@@ -261,7 +275,7 @@ export default async function ProviderDetailPage({
         <Card>
           <CardHeader>
             <CardTitle className="text-sm font-semibold text-ink-900 flex items-center gap-2">
-              <Building2 className="h-4 w-4" /> Company Information (Private to Admins)
+              <Building2 className="h-4 w-4" /> Business / Organization Information (Private to Admins)
             </CardTitle>
           </CardHeader>
           <CardContent className="p-0">
@@ -269,8 +283,12 @@ export default async function ProviderDetailPage({
               <TableHeader>
                 <TableRow>
                   <TableHead>Category</TableHead>
-                  <TableHead>Company Name</TableHead>
-                  <TableHead>Registration Number</TableHead>
+                  <TableHead>Entity</TableHead>
+                  <TableHead>Entity Name</TableHead>
+                  <TableHead>Registration Information</TableHead>
+                  <TableHead>Organization Type</TableHead>
+                  <TableHead>Description & Contacts</TableHead>
+                  <TableHead>Representative</TableHead>
                   <TableHead>Team Size</TableHead>
                   <TableHead>Years in Business</TableHead>
                   <TableHead>Service Areas</TableHead>
@@ -282,11 +300,40 @@ export default async function ProviderDetailPage({
                     <TableCell className="font-medium text-ink-900">
                       {comp.need_categories?.icon} {comp.need_categories?.name || comp.category_slug}
                     </TableCell>
+                    <TableCell className="text-xs font-medium text-ink-700">
+                      {comp.entity_subtype === "organization" ? "Organization" : "Company"}
+                    </TableCell>
                     <TableCell className="font-medium text-ink-900">
                       {comp.company_name || "—"}
                     </TableCell>
                     <TableCell className="font-mono text-xs text-ink-700">
                       {comp.registration_number || "—"}
+                    </TableCell>
+                    <TableCell className="text-xs text-ink-700">
+                      {comp.organization_type || "—"}
+                    </TableCell>
+                    <TableCell className="max-w-64 text-xs text-ink-700">
+                      <div className="space-y-1">
+                        <p>{comp.description || "—"}</p>
+                        {comp.contact_email && <p>{comp.contact_email}</p>}
+                        {comp.contact_phone && <p>{comp.contact_phone}</p>}
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-xs text-ink-700">
+                      {(() => {
+                        const representative = presentations?.find(
+                          (presentation) =>
+                            presentation.category_slug === comp.category_slug &&
+                            presentation.identity_type === "company"
+                        )?.representative_name;
+                        const position = comp.representative_position;
+                        return (
+                          <div>
+                            <p>{representative || "—"}</p>
+                            {position && <p className="text-ink-500">{position}</p>}
+                          </div>
+                        );
+                      })()}
                     </TableCell>
                     <TableCell className="text-xs text-ink-700">
                       {comp.team_size || "—"}
@@ -310,7 +357,7 @@ export default async function ProviderDetailPage({
         <Card>
           <CardHeader>
             <CardTitle className="text-sm font-semibold text-ink-900 flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4" /> Company Verification Submissions
+              <ShieldCheck className="h-4 w-4" /> Business / Organization Verification Submissions
             </CardTitle>
           </CardHeader>
           <CardContent className="p-0">
@@ -326,13 +373,28 @@ export default async function ProviderDetailPage({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {companySubmissions.map((sub) => (
+                {companySubmissions.map((sub) => {
+                  const entitySubtype = companyProfiles?.find(
+                    (company) => company.category_slug === sub.category_slug
+                  )?.entity_subtype;
+                  const entityLabel = entitySubtype === "organization" ? "Organization" : "Company";
+                  const documentLabel =
+                    sub.document_type === "business_registration"
+                      ? entitySubtype === "organization"
+                        ? "Organization registration / institutional legitimacy"
+                        : "Business registration certificate"
+                      : sub.document_type === "business_licence"
+                        ? entitySubtype === "organization"
+                          ? "Institutional authorization (where applicable)"
+                          : "Licences or authorization documents"
+                        : `${entityLabel} verification document`;
+                  return (
                   <TableRow key={sub.id}>
                     <TableCell className="font-medium text-ink-900">
                       {sub.need_categories?.icon} {sub.need_categories?.name || sub.category_slug}
                     </TableCell>
-                    <TableCell className="text-xs capitalize text-ink-700">
-                      {sub.document_type.replace(/_/g, " ")}
+                    <TableCell className="text-xs text-ink-700">
+                      {documentLabel}
                     </TableCell>
                     <TableCell>
                       <ProviderDocumentViewer
@@ -367,7 +429,8 @@ export default async function ProviderDetailPage({
                       />
                     </TableCell>
                   </TableRow>
-                ))}
+                  );
+                })}
               </TableBody>
             </Table>
           </CardContent>
@@ -387,7 +450,7 @@ export default async function ProviderDetailPage({
               <TableRow>
                 <TableHead>Capability</TableHead>
                 <TableHead>Policy</TableHead>
-                <TableHead>Identity Type</TableHead>
+                <TableHead>Provider Identity</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Activation Status</TableHead>
                 <TableHead>Verification Level</TableHead>
@@ -404,6 +467,27 @@ export default async function ProviderDetailPage({
                 </TableRow>
               ) : (
                 capabilities.map((cap) => {
+                  const tier = String(
+                    cap.need_capabilities?.need_categories?.verification_tier || "B"
+                  ).toUpperCase();
+                  const companyProfile = companyProfiles?.find(
+                    (company) =>
+                      company.category_slug === cap.need_capabilities?.category_slug
+                  );
+                  const entityLabel =
+                    companyProfile?.entity_subtype === "organization"
+                      ? "Organization"
+                      : "Company";
+                  const providerIdentityLabel =
+                    cap.identity_type === "company"
+                      ? `Business / Organization · ${entityLabel}`
+                      : "Individual";
+                  const tierCosts = activationPolicy?.tier_costs ?? { A: 1, B: 2, C: 3 };
+                  const activationCost = Number(tierCosts[tier] ?? 0);
+                  const allowance =
+                    (cap.identity_type || "individual") === "company"
+                      ? activationPolicy?.company_allowance ?? 12
+                      : activationPolicy?.individual_allowance ?? 5;
                   return (
                     <TableRow key={cap.id}>
                       <TableCell>
@@ -413,12 +497,15 @@ export default async function ProviderDetailPage({
                         <p className="text-[11px] text-ink-500 capitalize">
                           {cap.need_capabilities?.category_slug?.replace(/_/g, " ")}
                         </p>
+                        <p className="mt-1 text-[11px] text-ink-600">
+                          Tier {tier} · {activationCost} activation point{activationCost === 1 ? "" : "s"} · {allowance} point identity allowance
+                        </p>
                       </TableCell>
                       <TableCell className="text-xs capitalize font-mono text-ink-600">
                         {cap.need_capabilities?.verification_policy || "open"}
                       </TableCell>
-                      <TableCell className="text-xs capitalize text-ink-700">
-                        {cap.identity_type || "individual"}
+                      <TableCell className="text-xs text-ink-700">
+                        {providerIdentityLabel}
                       </TableCell>
                       <TableCell>
                         <Badge variant={cap.is_active ? "confirm" : "neutral"}>
@@ -446,7 +533,7 @@ export default async function ProviderDetailPage({
                           variant={cap.verification_level === "provider_verified" ? "confirm" : "neutral"}
                         >
                           {cap.verification_level === "provider_verified"
-                            ? `${cap.identity_type || "Provider"} badge`
+                            ? `${cap.identity_type === "company" ? entityLabel : "Individual"} verified`
                             : "Self-declared"}
                         </Badge>
                       </TableCell>

@@ -60,7 +60,7 @@ export default async function ProvidersPage({
     fetchAllPages((start, end) =>
       supabase
         .from("provider_company_profiles")
-        .select("user_id, category_slug, company_name, registration_number")
+        .select("user_id, category_slug, entity_subtype, organization_type, company_name, registration_number")
         .range(start, end)
     ),
     fetchAllPages((start, end) =>
@@ -147,7 +147,7 @@ export default async function ProvidersPage({
     <div className="flex-1 space-y-6 p-6">
       <Header
         title="Service Providers"
-        description="Inspect registered individual and company providers, capabilities, and business registrations."
+        description="Inspect Individual and Business / Organization providers, capabilities, and registration details."
         adminName={adminProfile?.full_name}
       />
 
@@ -175,7 +175,7 @@ export default async function ProvidersPage({
               options: [
                 { label: "All Types", value: "" },
                 { label: "Individual", value: "individual" },
-                { label: "Company", value: "company" },
+                { label: "Business / Organization", value: "company" },
               ],
             },
             {
@@ -196,7 +196,7 @@ export default async function ProvidersPage({
                 <TableHead>Provider Name</TableHead>
                 <TableHead>Country / Location</TableHead>
                 <TableHead>Active Identities</TableHead>
-                <TableHead>Company Details</TableHead>
+                <TableHead>Entity Details</TableHead>
                 <TableHead>Capabilities</TableHead>
                 <TableHead>Subscription</TableHead>
                 <TableHead>Activation</TableHead>
@@ -239,15 +239,23 @@ export default async function ProvidersPage({
                       <TableCell>
                         <div className="flex flex-wrap gap-1">
                           {userCats.length ? (
-                            userCats.map((pcp: any) => (
-                              <Badge
-                                key={pcp.category_slug}
-                                variant={pcp.provider_type === "company" ? "confirm" : "neutral"}
-                                className="text-[11px] capitalize"
-                              >
-                                {pcp.category_slug.replace(/_/g, " ")}: {pcp.provider_type}
-                              </Badge>
-                            ))
+                            userCats.map((pcp: any) => {
+                              const entitySubtype = userComps.find(
+                                (company: any) => company.category_slug === pcp.category_slug
+                              )?.entity_subtype;
+                              return (
+                                <Badge
+                                  key={pcp.category_slug}
+                                  variant={pcp.provider_type === "company" ? "confirm" : "neutral"}
+                                  className="text-[11px]"
+                                >
+                                  {pcp.category_slug.replace(/_/g, " ")}:{" "}
+                                  {pcp.provider_type === "company"
+                                    ? `Business / Organization · ${entitySubtype === "organization" ? "Organization" : "Company"}`
+                                    : "Individual"}
+                                </Badge>
+                              );
+                            })
                           ) : (
                             <span className="text-xs text-ink-400">None set</span>
                           )}
@@ -255,13 +263,23 @@ export default async function ProvidersPage({
                       </TableCell>
                       <TableCell className="text-xs text-ink-700">
                         {userComps.length > 0 ? (
-                          <div>
-                            <p className="font-medium">{userComps[0].company_name || "Company"}</p>
-                            {userComps[0].registration_number && (
-                              <p className="font-mono text-[11px] text-ink-500">
-                                Reg: {userComps[0].registration_number}
-                              </p>
-                            )}
+                          <div className="space-y-2">
+                            {userComps.map((company: any) => (
+                              <div key={company.category_slug}>
+                                <p className="font-medium">
+                                  {company.entity_subtype === "organization" ? "Organization" : "Company"}:{" "}
+                                  {company.company_name || "—"}
+                                </p>
+                                {company.organization_type && (
+                                  <p className="text-[11px] text-ink-500">{company.organization_type}</p>
+                                )}
+                                {company.registration_number && (
+                                  <p className="font-mono text-[11px] text-ink-500">
+                                    Reg: {company.registration_number}
+                                  </p>
+                                )}
+                              </div>
+                            ))}
                           </div>
                         ) : (
                           <span className="text-xs text-ink-400">—</span>

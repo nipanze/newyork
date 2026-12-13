@@ -5,6 +5,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { CapabilityPolicyEditor } from "@/components/capability-policy-editor";
+import { ProviderActivationPolicyEditor } from "@/components/provider-activation-policy-editor";
+import { ProviderCategoryRestrictionEditor } from "@/components/provider-category-restriction-editor";
 import { SlidersHorizontal, ArrowLeft, ShieldCheck } from "lucide-react";
 
 export const dynamic = "force-dynamic";
@@ -26,6 +28,9 @@ export default async function CapabilitiesSettingsPage() {
   const [
     { data: capabilities, error: capabilitiesError },
     { data: requirements, error: requirementsError },
+    { data: categories, error: categoriesError },
+    { data: restrictions, error: restrictionsError },
+    { data: activationPolicies, error: activationPoliciesError },
   ] = await Promise.all([
     supabase
       .from("need_capabilities")
@@ -37,9 +42,39 @@ export default async function CapabilitiesSettingsPage() {
       .select("*")
       .order("scope_type")
       .order("scope_id"),
+    supabase
+      .from("need_categories")
+      .select("slug, name, icon, verification_tier")
+      .order("name", { ascending: true }),
+    supabase
+      .from("provider_activation_restrictions")
+      .select("category_slug, restricted, reason"),
+    supabase
+      .from("provider_activation_policy")
+      .select("individual_allowance, company_allowance, tier_costs, individual_plan, company_plan")
+      .eq("singleton", true)
+      .maybeSingle(),
   ]);
   if (capabilitiesError) throw new Error(`Could not load capability policies: ${capabilitiesError.message}`);
   if (requirementsError) throw new Error(`Could not load verification requirements: ${requirementsError.message}`);
+  if (categoriesError) throw new Error(`Could not load categories: ${categoriesError.message}`);
+  if (activationPoliciesError && activationPoliciesError.code !== "42P01") {
+    throw new Error(`Could not load provider activation policy: ${activationPoliciesError.message}`);
+  }
+  if (restrictionsError && restrictionsError.code !== "42P01") {
+    throw new Error(`Could not load provider activation restrictions: ${restrictionsError.message}`);
+  }
+
+  const activationPolicy = activationPolicies ?? {
+    individual_allowance: 5,
+    company_allowance: 12,
+    tier_costs: { A: 1, B: 2, C: 3 },
+    individual_plan: "lender",
+    company_plan: "pro",
+  };
+  const restrictionByCategory = new Map(
+    (restrictions ?? []).map((restriction) => [restriction.category_slug, restriction])
+  );
 
   return (
     <div className="flex-1 space-y-6 p-6">
@@ -67,6 +102,74 @@ export default async function CapabilitiesSettingsPage() {
             <li><strong>Optional Proof:</strong> Active upon selection. Proof can be uploaded later to earn the verified provider badge.</li>
             <li><strong>Required Proof:</strong> Inactive until admin reviews and approves valid evidence. Server blocks offers while inactive.</li>
           </ul>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm font-semibold text-ink-900 flex items-center gap-2">
+            <SlidersHorizontal className="h-4 w-4" /> Provider Activation Point Policy
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <ProviderActivationPolicyEditor
+            policy={{
+              individual_allowance: activationPolicy.individual_allowance,
+              company_allowance: activationPolicy.company_allowance,
+              tier_costs: activationPolicy.tier_costs ?? { A: 1, B: 2, C: 3 },
+              individual_plan: activationPolicy.individual_plan,
+              company_plan: activationPolicy.company_plan,
+            }}
+          />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm font-semibold text-ink-900 flex items-center gap-2">
+            <ShieldCheck className="h-4 w-4" /> Provider Category Activation Restrictions
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="p-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Category</TableHead>
+                <TableHead>Verification Tier</TableHead>
+                <TableHead>Status</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {!categories?.length ? (
+                <TableRow>
+                  <TableCell colSpan={3} className="py-6 text-center text-xs text-ink-500">
+                    No categories found.
+                  </TableCell>
+                </TableRow>
+              ) : (
+                categories.map((category) => {
+                  const restriction = restrictionByCategory.get(category.slug);
+                  return (
+                    <TableRow key={category.slug}>
+                      <TableCell className="font-medium text-ink-900">
+                        {category.icon} {category.name || category.slug}
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="neutral">Tier {category.verification_tier || "B"}</Badge>
+                      </TableCell>
+                      <TableCell>
+                        <ProviderCategoryRestrictionEditor
+                          slug={category.slug}
+                          initialRestricted={restriction?.restricted ?? false}
+                          initialReason={restriction?.reason ?? null}
+                        />
+                      </TableCell>
+                    </TableRow>
+                  );
+                })
+              )}
+            </TableBody>
+          </Table>
         </CardContent>
       </Card>
 
