@@ -17072,12 +17072,12 @@ WHERE category_slug IN ('weddings_celebrations', 'beauty_fashion_styling')
 
 -- ---------------------------------------------------------------------------
 -- 8. Deactivate legacy categories that are no longer top-level
---    (music_video, weddings_celebrations).  They remain in the DB for FK
---    integrity but won't appear in the active category list.
+--    (events_celebrations, music_video, weddings_celebrations).  They remain
+--    in the DB for FK integrity but won't appear in the active category list.
 -- ---------------------------------------------------------------------------
 UPDATE public.need_categories
 SET is_active = false
-WHERE slug IN ('music_video', 'weddings_celebrations');
+WHERE slug IN ('events_celebrations', 'music_video', 'weddings_celebrations');
 
 -- ---------------------------------------------------------------------------
 -- 9. Final de-duplication and safety checks for active category inners.

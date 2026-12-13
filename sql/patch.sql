@@ -14105,4 +14105,10 @@ where nc.slug = pc.capability_slug
         and s.document_type = 'business_licence' and s.status = 'approved')
   );
 
+-- Keep redundant legacy categories for foreign-key integrity, but make the
+-- consolidated categories the only active choices.
+update public.need_categories
+set is_active = false
+where slug in ('events_celebrations', 'music_video', 'weddings_celebrations');
+
 NOTIFY pgrst, 'reload schema';

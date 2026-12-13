@@ -36,6 +36,12 @@ type CountryOverride = {
   is_enabled: boolean;
 };
 
+const legacyCategorySlugs = new Set([
+  "events_celebrations",
+  "music_video",
+  "weddings_celebrations",
+]);
+
 export function CategoryMarketControl({
   categories,
   countries,
@@ -55,23 +61,25 @@ export function CategoryMarketControl({
   const arrangedCategoryRows = useMemo(() => {
     const tierRank: Record<string, number> = { A: 0, B: 1, C: 2 };
 
-    return [...categoryRows].sort((first, second) => {
-      const tierDifference =
-        (tierRank[first.verification_tier] ?? 3) -
-        (tierRank[second.verification_tier] ?? 3);
-      if (tierDifference !== 0) return tierDifference;
-      const requestedPostsDifference =
-        (requestedPostsBySlug[second.slug] ?? 0) -
-        (requestedPostsBySlug[first.slug] ?? 0);
-      if (requestedPostsDifference !== 0) return requestedPostsDifference;
-      if (first.is_active !== second.is_active) {
-        return Number(second.is_active) - Number(first.is_active);
-      }
-      if (first.sort_order !== second.sort_order) {
-        return first.sort_order - second.sort_order;
-      }
-      return first.name.localeCompare(second.name);
-    });
+    return categoryRows
+      .filter((category) => !legacyCategorySlugs.has(category.slug))
+      .sort((first, second) => {
+        const tierDifference =
+          (tierRank[first.verification_tier] ?? 3) -
+          (tierRank[second.verification_tier] ?? 3);
+        if (tierDifference !== 0) return tierDifference;
+        const requestedPostsDifference =
+          (requestedPostsBySlug[second.slug] ?? 0) -
+          (requestedPostsBySlug[first.slug] ?? 0);
+        if (requestedPostsDifference !== 0) return requestedPostsDifference;
+        if (first.is_active !== second.is_active) {
+          return Number(second.is_active) - Number(first.is_active);
+        }
+        if (first.sort_order !== second.sort_order) {
+          return first.sort_order - second.sort_order;
+        }
+        return first.name.localeCompare(second.name);
+      });
   }, [categoryRows, requestedPostsBySlug]);
 
   const tierRows = useMemo(
