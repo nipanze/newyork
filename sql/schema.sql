@@ -438,9 +438,9 @@ INSERT INTO system_settings (setting_key, setting_value, setting_type, category,
     ('listing_duration_days',   '30',       'number',  'marketplace', 'Default days a loan request stays active before expiry', TRUE),
     ('forex_listing_duration_days', '7',      'number',  'marketplace', 'Default days a forex request stays active before expiry', TRUE),
     ('needs_default_duration_machinery_equipment_days', '14', 'number', 'marketplace', 'Default days for Machinery & Equipment needs requests', TRUE),
-    ('needs_default_duration_professional_services_days', '14', 'number', 'marketplace', 'Default days for Professional Services needs requests', TRUE),
+    ('needs_default_duration_business_professional_services_days', '14', 'number', 'marketplace', 'Default days for Business & Professional Services needs requests', TRUE),
     ('needs_default_duration_transport_logistics_days', '7', 'number', 'marketplace', 'Default days for Transport & Logistics needs requests', TRUE),
-    ('needs_default_duration_specialized_products_days', '14', 'number', 'marketplace', 'Default days for Specialized Products & Procurement needs requests', TRUE),
+    ('needs_default_duration_procurement_sourcing_days', '14', 'number', 'marketplace', 'Default days for Procurement & Sourcing needs requests', TRUE),
     ('needs_default_duration_travel_international_days', '14', 'number', 'marketplace', 'Default days for Travel & International needs requests', TRUE),
     ('kyc_validity_months',     '12',       'number',  'compliance',  'Months until KYC expires and re-verification required', TRUE),
     ('platform_currency',       'UGX',      'string',  'general',     'Fallback/global-default operating currency (each market''s actual currency comes from countries.currency_code)', TRUE),
@@ -10716,7 +10716,7 @@ values
   ,('d1000000-0000-0000-0000-000000000012',
    'Maternity Ward Supplies',
    'Delivery kits, sterilisation supplies, and washable sheets for a rural maternity ward.',
-   'Health', 1600000, 'UGX', 'Fort Portal', 'UG', 'Urgent', 'active', now() - interval '5 days 5 hours', true)
+   'Procurement & Sourcing', 1600000, 'UGX', 'Fort Portal', 'UG', 'Urgent', 'active', now() - interval '5 days 5 hours', true)
   ,('d1000000-0000-0000-0000-000000000013',
    'Beehives and Protective Gear',
    'Ten modern hives, smoker, veil, and protective suits for a new beekeeping group.',
@@ -11222,7 +11222,7 @@ drop view if exists public.v_needs_listings cascade;
 -- 2. BASE TABLE MODIFICATIONS & PRIVACY FIX
 alter table if exists public.needs_requests
   alter column budget type bigint,
-  add column if not exists category_slug text default 'specialized_products',
+  add column if not exists category_slug text default 'procurement_sourcing',
   add column if not exists capability_slug text,
   add column if not exists details jsonb default '{}'::jsonb,
   add column if not exists number_of_offers integer not null default 0,
@@ -11252,9 +11252,9 @@ insert into public.need_categories (slug, name, icon, sort_order, is_active)
 values
   ('travel_international', 'Travel & International', '✈️', 1, false),
   ('machinery_equipment', 'Machinery & Equipment', '🚜', 2, true),
-  ('professional_services', 'Professional Services', '🧑‍💼', 3, true),
+  ('business_professional_services', 'Business & Professional Services', '🧑‍💼', 3, true),
   ('transport_logistics', 'Transport & Logistics', '🚚', 4, true),
-  ('specialized_products', 'Specialized Products & Procurement', '🔎', 5, true)
+  ('procurement_sourcing', 'Procurement & Sourcing', '🔎', 5, true)
 on conflict (slug) do update set
   name = excluded.name,
   icon = excluded.icon,
@@ -11276,15 +11276,15 @@ values
   ('excavator_hire', 'machinery_equipment', 'Excavator Hire', true),
   ('tractor_hire', 'machinery_equipment', 'Tractor & Farm Machinery', true),
   ('generator_hire', 'machinery_equipment', 'Industrial Generators', true),
-  ('company_registration', 'professional_services', 'Company Registration & Legal', true),
-  ('accounting_tax', 'professional_services', 'Accounting & Tax Advisory', true),
-  ('engineering_consulting', 'professional_services', 'Engineering Consulting', true),
+  ('company_registration', 'business_professional_services', 'Company Registration & Legal', true),
+  ('accounting_tax', 'business_professional_services', 'Accounting & Tax Advisory', true),
+  ('engineering_consulting', 'business_professional_services', 'Engineering Consulting', true),
   ('heavy_haulage', 'transport_logistics', 'Heavy Freight & Bulk Haulage', true),
   ('courier_delivery', 'transport_logistics', 'Courier & Express Delivery', true),
   ('cold_chain_transport', 'transport_logistics', 'Cold Chain & Refrigerated', true),
-  ('bulk_procurement', 'specialized_products', 'Bulk Industrial Procurement', true),
-  ('medical_supplies', 'specialized_products', 'Medical & Lab Supplies', true),
-  ('electronic_hardware', 'specialized_products', 'Specialized Electronics & Parts', true)
+  ('bulk_procurement', 'procurement_sourcing', 'Bulk Industrial Procurement', true),
+  ('medical_supplies', 'procurement_sourcing', 'Medical & Lab Supplies', true),
+  ('electronic_hardware', 'procurement_sourcing', 'Specialized Electronics & Parts', true)
 on conflict (slug) do update set
   name = excluded.name,
   category_slug = excluded.category_slug;
@@ -11412,9 +11412,9 @@ values
   ('max_active_needs_lender', '8', 'number', 'needs', 'Max active Needs for Provider plan (legacy lender setting key)', false),
   ('max_active_needs_pro', '20', 'number', 'needs', 'Max active Needs for pro plan', false),
   ('needs_default_duration_machinery_equipment_days', '14', 'number', 'marketplace', 'Default days for Machinery & Equipment needs requests', true),
-  ('needs_default_duration_professional_services_days', '14', 'number', 'marketplace', 'Default days for Professional Services needs requests', true),
+  ('needs_default_duration_business_professional_services_days', '14', 'number', 'marketplace', 'Default days for Business & Professional Services needs requests', true),
   ('needs_default_duration_transport_logistics_days', '7', 'number', 'marketplace', 'Default days for Transport & Logistics needs requests', true),
-  ('needs_default_duration_specialized_products_days', '14', 'number', 'marketplace', 'Default days for Specialized Products & Procurement needs requests', true),
+  ('needs_default_duration_procurement_sourcing_days', '14', 'number', 'marketplace', 'Default days for Procurement & Sourcing needs requests', true),
   ('needs_default_duration_travel_international_days', '14', 'number', 'marketplace', 'Default days for Travel & International needs requests', true)
 on conflict (setting_key, coalesce(country, '__global__')) do nothing;
 
@@ -11424,14 +11424,14 @@ set category_slug = case
   when lower(title) ~ 'pump|mill|oven|mixer|fridge|machine|tank|generator|huller|sheller|freezer|chiller' then 'machinery_equipment'
   when lower(title) ~ 'truck|van|delivery|transport|haulage|cement' then 'transport_logistics'
   when lower(title) ~ 'visa|flight|travel|hajj|umrah|passport' then 'travel_international'
-  when lower(title) ~ 'registration|audit|legal|lawyer|accounting|consulting|tax' then 'professional_services'
+  when lower(title) ~ 'registration|audit|legal|lawyer|accounting|consulting|tax' then 'business_professional_services'
   when lower(category) ~ 'business equipment|home & energy|agriculture|community|technology' then 'machinery_equipment'
-  when lower(category) ~ 'education|health' then 'professional_services'
+  when lower(category) ~ 'education|health' then 'business_professional_services'
   when lower(category) ~ 'transport' then 'transport_logistics'
-  else 'specialized_products'
+  else 'procurement_sourcing'
 end,
 expires_at = coalesce(expires_at, now() + interval '30 days')
-where category_slug is null or category_slug = 'specialized_products';
+where category_slug is null or category_slug = 'procurement_sourcing';
 
 -- 10. REBUILD v_needs_listings (Excludes requester_id from public read, joins trust)
 create or replace view public.v_needs_listings as
@@ -12464,13 +12464,13 @@ values
   ('machinery_equipment',       'Machinery & Equipment',                 '🚜', 1,
    'Hire or source heavy machinery, industrial equipment, and generators.',
    true),
-  ('professional_services',     'Professional & Business Services',      '🧑‍💼', 2,
+  ('business_professional_services',     'Business & Professional Services',       '🧑‍💼', 2,
    'Find lawyers, accountants, consultants, engineers, and business professionals.',
    true),
   ('transport_logistics',       'Transport & Logistics',                 '🚚', 3,
    'Heavy haulage, cargo, courier, moving, and bulk delivery services.',
    true),
-  ('specialized_products',      'Specialized Products & Procurement',    '🔎', 4,
+  ('procurement_sourcing',      'Procurement & Sourcing',                 '🔎', 4,
    'Bulk procurement, imported goods, industrial parts, and hard-to-find items.',
    true),
   ('construction_building',     'Construction & Building',               '🏗️', 5,
@@ -12514,16 +12514,16 @@ values
   ('industrial_equipment',      'machinery_equipment',       'Industrial Equipment',     true),
   ('other_machinery',           'machinery_equipment',       'Other Machinery',          true),
 
-  -- ── Professional & Business Services ─────────────────────────────────
-  ('company_registration',      'professional_services',     'Company Registration',     true),
-  ('legal_services',            'professional_services',     'Legal Services',           true),
-  ('accounting_tax',            'professional_services',     'Accounting & Tax',         true),
-  ('business_consulting',       'professional_services',     'Business Consulting',      true),
-  ('hr_services',               'professional_services',     'HR Services',              true),
-  ('marketing_services',        'professional_services',     'Marketing',                true),
-  ('engineering_consulting',    'professional_services',     'Engineering',              true),
-  ('architecture_services',     'professional_services',     'Architecture',             true),
-  ('other_professional',        'professional_services',     'Other Professional Services', true),
+  -- ── Business & Professional Services ─────────────────────────────────
+  ('company_registration',      'business_professional_services',     'Company Registration',     true),
+  ('legal_services',            'business_professional_services',     'Legal Services',           true),
+  ('accounting_tax',            'business_professional_services',     'Accounting & Tax',         true),
+  ('business_consulting',       'business_professional_services',     'Business Consulting',      true),
+  ('hr_services',               'business_professional_services',     'HR Services',              true),
+  ('marketing_services',        'business_professional_services',     'Marketing',                true),
+  ('engineering_consulting',    'business_professional_services',     'Engineering',              true),
+  ('architecture_services',     'business_professional_services',     'Architecture',             true),
+  ('other_professional',        'business_professional_services',     'Other Professional Services', true),
 
   -- ── Transport & Logistics ─────────────────────────────────────────────
   ('heavy_haulage',             'transport_logistics',       'Heavy Haulage',            true),
@@ -12535,15 +12535,15 @@ values
   ('bulk_delivery',             'transport_logistics',       'Bulk Delivery',            true),
   ('other_logistics',           'transport_logistics',       'Other Logistics',          true),
 
-  -- ── Specialized Products & Procurement ───────────────────────────────
-  ('bulk_procurement',          'specialized_products',      'Bulk Procurement',         true),
-  ('imported_products',         'specialized_products',      'Imported Products',        true),
-  ('industrial_parts',          'specialized_products',      'Industrial Parts',         true),
-  ('spare_parts',               'specialized_products',      'Spare Parts',              true),
-  ('electronics_procurement',   'specialized_products',      'Electronics Procurement',  true),
-  ('hard_to_find_products',     'specialized_products',      'Hard-to-Find Products',    true),
-  ('equipment_sourcing',        'specialized_products',      'Equipment Sourcing',       true),
-  ('other_procurement',         'specialized_products',      'Other Procurement',        true),
+  -- ── Procurement & Sourcing ──────────────────────────────────────────
+  ('bulk_procurement',          'procurement_sourcing',      'Bulk Procurement',         true),
+  ('imported_products',         'procurement_sourcing',      'Imported Products',        true),
+  ('industrial_parts',          'procurement_sourcing',      'Industrial Parts',         true),
+  ('spare_parts',               'procurement_sourcing',      'Spare Parts',              true),
+  ('electronics_procurement',   'procurement_sourcing',      'Electronics Procurement',  true),
+  ('hard_to_find_products',     'procurement_sourcing',      'Hard-to-Find Products',    true),
+  ('equipment_sourcing',        'procurement_sourcing',      'Equipment Sourcing',       true),
+  ('other_procurement',         'procurement_sourcing',      'Other Procurement',        true),
 
   -- ── Construction & Building ───────────────────────────────────────────
   ('building_contractors',      'construction_building',     'Building Contractors',     true),
@@ -12903,9 +12903,9 @@ insert into public.verification_requirements (scope_type, scope_id, identity_req
 values
   ('category', 'travel_international', true, false, true, '["Travel Agency License / Registration", "Tax Compliance Certificate"]'::jsonb, true),
   ('category', 'machinery_equipment', true, false, false, '[]'::jsonb, true),
-  ('category', 'professional_services', true, false, false, '[]'::jsonb, true),
+  ('category', 'business_professional_services', true, false, false, '[]'::jsonb, true),
   ('category', 'transport_logistics', true, false, false, '[]'::jsonb, true),
-  ('category', 'specialized_products', true, false, false, '[]'::jsonb, true)
+  ('category', 'procurement_sourcing', true, false, false, '[]'::jsonb, true)
 on conflict (scope_type, scope_id) do update set
   identity_required = excluded.identity_required,
   phone_required = excluded.phone_required,
@@ -13625,17 +13625,17 @@ grant execute on function public.admin_update_verification_requirement to authen
 
 insert into public.need_capabilities (slug, category_slug, name, is_active)
 values
-  ('marketing_services', 'professional_services', 'Marketing & Promotion', true),
-  ('social_media_marketing', 'professional_services', 'Social Media Marketing', true),
-  ('influencer_marketing', 'professional_services', 'Influencer Marketing', true),
-  ('content_creation', 'professional_services', 'Content Creation', true),
-  ('product_reviews', 'professional_services', 'Product Reviews', true),
-  ('event_promotion', 'professional_services', 'Event Promotion', true),
-  ('affiliate_marketing', 'professional_services', 'Affiliate Marketing', true),
-  ('advertising_campaigns', 'professional_services', 'Advertising Campaigns', true),
-  ('brand_promotion', 'professional_services', 'Brand Promotion', true),
-  ('other_marketing_services', 'professional_services', 'Other Marketing Services', true),
-  ('i_have_an_audience', 'professional_services', 'I Have an Audience', true)
+  ('marketing_services', 'business_professional_services', 'Marketing & Promotion', true),
+  ('social_media_marketing', 'business_professional_services', 'Social Media Marketing', true),
+  ('influencer_marketing', 'business_professional_services', 'Influencer Marketing', true),
+  ('content_creation', 'business_professional_services', 'Content Creation', true),
+  ('product_reviews', 'business_professional_services', 'Product Reviews', true),
+  ('event_promotion', 'business_professional_services', 'Event Promotion', true),
+  ('affiliate_marketing', 'business_professional_services', 'Affiliate Marketing', true),
+  ('advertising_campaigns', 'business_professional_services', 'Advertising Campaigns', true),
+  ('brand_promotion', 'business_professional_services', 'Brand Promotion', true),
+  ('other_marketing_services', 'business_professional_services', 'Other Marketing Services', true),
+  ('i_have_an_audience', 'business_professional_services', 'I Have an Audience', true)
 on conflict (slug) do update set
   category_slug = excluded.category_slug,
   name = excluded.name,
@@ -13859,11 +13859,11 @@ select
       '["Travel Agency License / Registration", "Tax Compliance Certificate"]'::jsonb
     when 'machinery_equipment' then
       '["Equipment ownership or hire agreement", "Equipment photos / fleet list", "Operator certification where applicable"]'::jsonb
-    when 'professional_services' then
+    when 'business_professional_services' then
       '["Professional license / registration", "Portfolio or work references", "Business registration where applicable"]'::jsonb
     when 'transport_logistics' then
       '["Vehicle or fleet documents", "Driving / operating license", "Insurance or transport permit where applicable"]'::jsonb
-    when 'specialized_products' then
+    when 'procurement_sourcing' then
       '["Supplier or business registration", "Product catalog / invoices", "Compliance certificate where applicable"]'::jsonb
     when 'education_training' then
       '["Academic or training credentials", "Institution / tutor registration where applicable", "Portfolio or references"]'::jsonb
@@ -14177,28 +14177,28 @@ commit;
 -- ============================================================
 
 -- ============================================================
--- BEGIN MERGED SECTION: 20261006_move_driving_school_to_professional_services.sql
+-- BEGIN MERGED SECTION: 20261006_move_driving_school_to_business_professional_services.sql
 -- ============================================================
 
 -- =============================================================================
--- Standalone SQL Patch: 20261006_move_driving_school_to_professional_services.sql
+-- Standalone SQL Patch: 20261006_move_driving_school_to_business_professional_services.sql
 -- Move "Driving School / Driver Training" from Transport & Logistics (transport_logistics)
--- to Professional Services (professional_services).
+-- to Professional Services (business_professional_services).
 -- =============================================================================
 
 begin;
 
 -- 1. Update the need_capabilities catalog entry
 update public.need_capabilities
-set category_slug = 'professional_services'
+set category_slug = 'business_professional_services'
 where slug = 'driving_school';
 
--- Ensure the row exists with category_slug = 'professional_services'
+-- Ensure the row exists with category_slug = 'business_professional_services'
 insert into public.need_capabilities
   (slug, category_slug, name, is_active, country_labels)
 values (
   'driving_school',
-  'professional_services',
+  'business_professional_services',
   'Driving School / Driver Training',
   true,
   '{
@@ -14211,17 +14211,17 @@ values (
   }'::jsonb
 )
 on conflict (slug) do update set
-  category_slug = 'professional_services',
+  category_slug = 'business_professional_services',
   name = excluded.name,
   is_active = excluded.is_active,
   country_labels = excluded.country_labels;
 
 -- 2. Update existing needs_requests that were filed with capability_slug = 'driving_school'
 update public.needs_requests
-set category_slug = 'professional_services',
+set category_slug = 'business_professional_services',
     category = coalesce(
-      (select name from public.need_categories where slug = 'professional_services'),
-      'Professional Services'
+      (select name from public.need_categories where slug = 'business_professional_services'),
+      'Business & Professional Services'
     )
 where capability_slug = 'driving_school'
   and category_slug = 'transport_logistics';
@@ -14229,7 +14229,7 @@ where capability_slug = 'driving_school'
 commit;
 
 -- ============================================================
--- END MERGED SECTION: 20261006_move_driving_school_to_professional_services.sql
+-- END MERGED SECTION: 20261006_move_driving_school_to_business_professional_services.sql
 -- ============================================================
 
 -- ============================================================
@@ -14688,14 +14688,14 @@ insert into public.discovery_question_templates (
     'Find business support',
     'Browse equipment, transport, procurement, and business services people offer. Use the + button to post what your business needs.',
     'business',
-    'professional_services',
+    'business_professional_services',
     'business',
     'multi_select',
     '[
       {"value": "equipment", "label": "Equipment", "category_slug": "machinery_equipment"},
       {"value": "logistics", "label": "Logistics", "category_slug": "transport_logistics"},
-      {"value": "services", "label": "Services", "category_slug": "professional_services"},
-      {"value": "procurement", "label": "Procurement", "category_slug": "specialized_products"}
+      {"value": "services", "label": "Services", "category_slug": "business_professional_services"},
+      {"value": "procurement", "label": "Procurement", "category_slug": "procurement_sourcing"}
     ]'::jsonb,
     '{"equipment": ["preferred_location", "timeframe"], "logistics": ["preferred_location", "timeframe"], "services": ["preferred_location", "timeframe"], "procurement": ["preferred_location", "timeframe"]}'::jsonb,
     array['UG','KE','TZ','RW','NG','ZA','EG'],
@@ -14746,9 +14746,9 @@ insert into public.need_categories (slug, name, icon, sort_order, is_active)
 values
   ('machinery_equipment', 'Machinery & Equipment', '🚜', 1, true),
   ('transport_logistics', 'Transport & Logistics', '🚚', 2, true),
-  ('specialized_products', 'Specialized Products & Procurement', '🔎', 3, true),
+  ('procurement_sourcing', 'Procurement & Sourcing', '🔎', 3, true),
   ('construction_building', 'Construction & Building', '🏗️', 4, true),
-  ('professional_services', 'Business & Professional Services', '🧑‍💼', 5, true),
+  ('business_professional_services', 'Business & Professional Services', '🧑‍💼', 5, true),
   ('travel_international', 'Travel & International', '✈️', 6, true),
   ('agriculture_agribusiness', 'Agriculture & Agribusiness', '🌾', 7, true),
   ('pets_animal_services', 'Pets & Animal Services', '🐾', 8, true),
@@ -14761,7 +14761,7 @@ values
   ('beauty_fashion_styling', 'Beauty, Fashion & Styling', '💄', 15, true),
   ('domestic_household', 'Domestic & Household', '🏠', 16, true),
   ('health_medical', 'Health & Medical', '⚕️', 17, true),
-  ('traditional_cultural', 'Traditional & Cultural Services', '🪘', 18, true),
+  ('traditional_cultural', 'Traditional & Cultural', '🪘', 18, true),
   ('financial_services', 'Finance & Investments', '💰', 19, true),
   ('property_real_estate', 'Property & Real Estate', '🏡', 20, true),
   ('investment_services', 'Investment Services', '📈', 21, true),
@@ -14804,9 +14804,9 @@ select
 from (values
   ('machinery_equipment', 'Need equipment?', 'Post what you need and compare offers from equipment providers.', 'business', 'business', 10, 'Browse equipment requests'),
   ('transport_logistics', 'Moving something?', 'Post the route and load, then compare offers from transport providers.', 'business', 'business', 20, 'Browse transport requests'),
-  ('specialized_products', 'Looking for a specific product?', 'Describe the product and compare sourcing offers from suppliers.', 'business', 'business', 30, 'Browse product requests'),
+  ('procurement_sourcing', 'Looking for a specific product?', 'Describe the product and compare sourcing offers from suppliers.', 'business', 'business', 30, 'Browse product requests'),
   ('construction_building', 'Planning construction or repairs?', 'Describe the work and compare offers from contractors and tradespeople.', 'business', 'business', 40, 'Browse construction requests'),
-  ('professional_services', 'Need business support?', 'Describe the help you need and compare offers from professionals.', 'business', 'business', 50, 'Browse professional requests'),
+  ('business_professional_services', 'Need business support?', 'Describe the help you need and compare offers from professionals.', 'business', 'business', 50, 'Browse professional requests'),
   ('travel_international', 'Planning a trip?', 'Post a travel request, then compare offers from providers who can assist.', 'travel', 'travel', 60, 'Browse travel requests'),
   ('agriculture_agribusiness', 'Need farm support?', 'Post what you need and compare responses from agricultural providers.', 'business', 'business', 70, 'Browse agriculture requests'),
   ('pets_animal_services', 'Need care for your animal?', 'Describe the care you need and compare offers from animal service providers.', 'general', 'general', 80, 'Browse animal care requests'),
@@ -14872,9 +14872,9 @@ VALUES
   ('listing_duration_days', '30', 'number', 'marketplace', 'Default days a loan request stays active before expiry', TRUE),
   ('forex_listing_duration_days', '7', 'number', 'marketplace', 'Default days a forex request stays active before expiry', TRUE),
   ('needs_default_duration_machinery_equipment_days', '14', 'number', 'marketplace', 'Default days for Machinery & Equipment needs requests', TRUE),
-  ('needs_default_duration_professional_services_days', '14', 'number', 'marketplace', 'Default days for Professional Services needs requests', TRUE),
+  ('needs_default_duration_business_professional_services_days', '14', 'number', 'marketplace', 'Default days for Business & Professional Services needs requests', TRUE),
   ('needs_default_duration_transport_logistics_days', '7', 'number', 'marketplace', 'Default days for Transport & Logistics needs requests', TRUE),
-  ('needs_default_duration_specialized_products_days', '14', 'number', 'marketplace', 'Default days for Specialized Products & Procurement needs requests', TRUE),
+  ('needs_default_duration_procurement_sourcing_days', '14', 'number', 'marketplace', 'Default days for Procurement & Sourcing needs requests', TRUE),
   ('needs_default_duration_travel_international_days', '14', 'number', 'marketplace', 'Default days for Travel & International needs requests', TRUE)
 ON CONFLICT (setting_key, COALESCE(country, '__global__')) DO UPDATE SET
   setting_value = EXCLUDED.setting_value,
@@ -15106,7 +15106,7 @@ create index if not exists idx_need_capabilities_ui_group
 update public.need_capabilities
 set ui_group_slug = case category_slug
   when 'technology_digital' then 'technology_digital'
-  when 'professional_services' then 'business_professional_services'
+  when 'business_professional_services' then 'business_professional_services'
   when 'education_training' then 'education_training'
   when 'events_production' then 'events_celebrations'
   when 'weddings_celebrations' then
@@ -15123,19 +15123,19 @@ set ui_group_slug = case category_slug
   when 'agriculture_agribusiness' then 'agriculture_agribusiness'
   when 'transport_logistics' then 'transport_logistics'
   when 'machinery_equipment' then 'machinery_equipment'
-  when 'specialized_products' then 'procurement_sourcing'
+  when 'procurement_sourcing' then 'procurement_sourcing'
   when 'travel_international' then 'travel_international'
   when 'financial_services' then 'financial_services'
   else coalesce(ui_group_slug, category_slug)
 end
 where ui_group_slug is null
    or ui_group_slug in (
-     'professional_services',
+     'business_professional_services',
      'events_production',
      'weddings_celebrations',
      'music_video',
      'energy_utilities',
-     'specialized_products'
+     'procurement_sourcing'
    );
 
 with ordered as (
@@ -15170,7 +15170,7 @@ values
   ('beauty_fashion_styling', 'Beauty, Fashion & Styling', '💄', 14, true),
   ('construction_building', 'Construction & Building', '🏗️', 4, true),
   ('energy_utilities', 'Energy & Water', '⚡', 8, true),
-  ('agriculture_agribusiness', 'Agriculture', '🌾', 7, true),
+  ('agriculture_agribusiness', 'Agriculture & Agribusiness', '🌾', 7, true),
   ('weddings_celebrations', 'Weddings & Celebrations', '🎉', 120, false),
   ('music_video', 'Music & Video', '🎬', 110, false)
 on conflict (slug) do nothing;
@@ -15581,9 +15581,9 @@ values
   ('security_specialist', 'technology_digital', null, 'Security Specialist', 'Which area?', true),
   ('marketer_specialist', 'marketing_promotion', null, 'Marketer / Specialist', 'Which channel?', true),
   ('content_creator', 'marketing_promotion', null, 'Content Creator', 'What do you produce?', true),
-  ('accountant_finance_officer', 'professional_services', null, 'Accountant / Finance Officer', 'What area?', true),
-  ('lawyer_legal_officer', 'professional_services', null, 'Lawyer / Legal Officer', 'What area?', true),
-  ('engineer', 'professional_services', null, 'Engineer', 'Which discipline?', true),
+  ('accountant_finance_officer', 'business_professional_services', null, 'Accountant / Finance Officer', 'What area?', true),
+  ('lawyer_legal_officer', 'business_professional_services', null, 'Lawyer / Legal Officer', 'What area?', true),
+  ('engineer', 'business_professional_services', null, 'Engineer', 'Which discipline?', true),
   ('teacher_tutor', 'education_training', null, 'Teacher / Tutor', 'What do you teach?', true),
   ('trainer_instructor', 'education_training', null, 'Trainer / Instructor', 'Training field?', true),
   ('event_manager_planner', 'events_production', null, 'Event Manager / Planner', 'What events?', true),
@@ -15599,7 +15599,7 @@ values
   ('machine_operator', 'machinery_equipment', null, 'Machine Operator', 'Which machine do you operate?', true),
   ('equipment_mechanic', 'machinery_equipment', null, 'Equipment Mechanic', 'What do you service?', true),
   ('farm_manager', 'agriculture_agribusiness', null, 'Farm Manager', 'What farm?', true),
-  ('procurement_officer_manager', 'specialized_products', null, 'Procurement Officer / Manager', 'What do you buy?', true),
+  ('procurement_officer_manager', 'procurement_sourcing', null, 'Procurement Officer / Manager', 'What do you buy?', true),
   ('travel_agent_consultant', 'travel_international', null, 'Travel Agent / Consultant', 'What do you handle?', true)
 on conflict (slug) do update set
   category_slug = excluded.category_slug,
@@ -16643,17 +16643,17 @@ values
   ('database_administrator', 'technology_digital', null, 'Database Administrator', 'Which databases?', true),
 
   -- 2. Marketing & Promotion
-  ('digital_marketer', 'professional_services', null, 'Digital Marketer', 'Which channels?', true),
-  ('social_media_manager', 'professional_services', null, 'Social Media Manager', 'Which platforms?', true),
-  ('graphic_designer', 'professional_services', null, 'Graphic Designer', 'What design work?', true),
-  ('marketing_officer', 'professional_services', null, 'Marketing Officer', 'What campaigns?', true),
+  ('digital_marketer', 'business_professional_services', null, 'Digital Marketer', 'Which channels?', true),
+  ('social_media_manager', 'business_professional_services', null, 'Social Media Manager', 'Which platforms?', true),
+  ('graphic_designer', 'business_professional_services', null, 'Graphic Designer', 'What design work?', true),
+  ('marketing_officer', 'business_professional_services', null, 'Marketing Officer', 'What campaigns?', true),
 
   -- 3. Business & Professional
-  ('business_consultant', 'professional_services', null, 'Business Consultant', 'Which focus area?', true),
-  ('accountant_finance_officer', 'professional_services', null, 'Accountant', 'What accounting functions?', true),
-  ('bookkeeper', 'professional_services', null, 'Bookkeeper', 'What bookkeeping systems?', true),
-  ('hr_officer', 'professional_services', null, 'HR Officer', 'Which HR areas?', true),
-  ('business_analyst', 'professional_services', null, 'Business Analyst', 'What domain?', true),
+  ('business_consultant', 'business_professional_services', null, 'Business Consultant', 'Which focus area?', true),
+  ('accountant_finance_officer', 'business_professional_services', null, 'Accountant', 'What accounting functions?', true),
+  ('bookkeeper', 'business_professional_services', null, 'Bookkeeper', 'What bookkeeping systems?', true),
+  ('hr_officer', 'business_professional_services', null, 'HR Officer', 'Which HR areas?', true),
+  ('business_analyst', 'business_professional_services', null, 'Business Analyst', 'What domain?', true),
 
   -- 4. Education & Training
   ('teacher_tutor', 'education_training', null, 'Tutor', 'What subjects or levels?', true),
@@ -16717,10 +16717,10 @@ values
   ('agricultural_worker', 'agriculture_agribusiness', null, 'Agricultural Worker', 'What farm tasks?', true),
 
   -- 13. Procurement & Sourcing
-  ('procurement_officer_manager', 'specialized_products', null, 'Procurement Officer', 'What sourcing domains?', true),
-  ('sourcing_agent', 'specialized_products', null, 'Sourcing Agent', 'What supplier markets?', true),
-  ('purchasing_officer', 'specialized_products', null, 'Purchasing Officer', 'What product categories?', true),
-  ('supply_chain_assistant', 'specialized_products', null, 'Supply Chain Assistant', 'What supply workflows?', true),
+  ('procurement_officer_manager', 'procurement_sourcing', null, 'Procurement Officer', 'What sourcing domains?', true),
+  ('sourcing_agent', 'procurement_sourcing', null, 'Sourcing Agent', 'What supplier markets?', true),
+  ('purchasing_officer', 'procurement_sourcing', null, 'Purchasing Officer', 'What product categories?', true),
+  ('supply_chain_assistant', 'procurement_sourcing', null, 'Supply Chain Assistant', 'What supply workflows?', true),
 
   -- 14. Travel & International
   ('travel_agent_consultant', 'travel_international', null, 'Travel Consultant', 'What travel assistance?', true),
@@ -16895,7 +16895,7 @@ WHERE slug = 'technology_digital';
 
 UPDATE public.need_categories
 SET name = 'Business & Professional', sort_order = 5
-WHERE slug = 'professional_services';
+WHERE slug = 'business_professional_services';
 
 UPDATE public.need_categories
 SET name = 'Education & Training',   sort_order = 11
@@ -16927,7 +16927,7 @@ WHERE slug = 'agriculture_agribusiness';
 
 UPDATE public.need_categories
 SET name = 'Procurement & Sourcing',  sort_order = 3
-WHERE slug = 'specialized_products';
+WHERE slug = 'procurement_sourcing';
 
 UPDATE public.need_categories
 SET name = 'Travel & International',  sort_order = 6
@@ -16958,13 +16958,13 @@ ON CONFLICT (slug) DO UPDATE SET
   is_active   = EXCLUDED.is_active;
 
 -- ---------------------------------------------------------------------------
--- 3. Migrate marketing capabilities from professional_services
+-- 3. Migrate marketing capabilities from business_professional_services
 --    to marketing_promotion (idempotent – only moves rows that still point
 --    to the old slug)
 -- ---------------------------------------------------------------------------
 UPDATE public.need_capabilities
 SET category_slug = 'marketing_promotion'
-WHERE category_slug = 'professional_services'
+WHERE category_slug = 'business_professional_services'
   AND slug IN (
     'social_media_marketing',
     'influencer_marketing',
@@ -17026,7 +17026,7 @@ WHERE category_slug = 'weddings_celebrations'
 -- Marketing roles → marketing_promotion
 UPDATE public.capability_roles
 SET category_slug = 'marketing_promotion'
-WHERE category_slug IN ('professional_services', 'marketing_promotion')
+WHERE category_slug IN ('business_professional_services', 'marketing_promotion')
   AND slug IN (
     'marketer_specialist',
     'content_creator',
@@ -17110,7 +17110,7 @@ SET provider_verification_required = true
 WHERE slug IN (
   'technology_digital',
   'marketing_promotion',
-  'professional_services',
+  'business_professional_services',
   'education_training',
   'events_production',
   'photo_video_music_talent',
@@ -17120,7 +17120,7 @@ WHERE slug IN (
   'transport_logistics',
   'machinery_equipment',
   'agriculture_agribusiness',
-  'specialized_products',
+  'procurement_sourcing',
   'travel_international'
 );
 

@@ -584,11 +584,11 @@ BEGIN
         WHEN 'financial_services' THEN 'listing_duration_days'
         WHEN 'forex_money_services' THEN 'forex_listing_duration_days'
         WHEN 'machinery_equipment' THEN 'needs_default_duration_machinery_equipment_days'
-        WHEN 'professional_services' THEN 'needs_default_duration_professional_services_days'
+        WHEN 'business_professional_services' THEN 'needs_default_duration_business_professional_services_days'
         WHEN 'transport_logistics' THEN 'needs_default_duration_transport_logistics_days'
-        WHEN 'specialized_products' THEN 'needs_default_duration_specialized_products_days'
+        WHEN 'procurement_sourcing' THEN 'needs_default_duration_procurement_sourcing_days'
         WHEN 'travel_international' THEN 'needs_default_duration_travel_international_days'
-        ELSE 'needs_default_duration_' || COALESCE(NEW.category_slug, 'specialized_products') || '_days'
+        ELSE 'needs_default_duration_' || COALESCE(NEW.category_slug, 'procurement_sourcing') || '_days'
       END;
     ELSE
       RAISE EXCEPTION 'Unsupported listing table for expiry: %', TG_TABLE_NAME;
@@ -604,7 +604,7 @@ BEGIN
   IF v_days IS NULL OR v_days <= 0 THEN
     SELECT setting_value::integer INTO v_days
     FROM public.system_settings
-    WHERE setting_key IN ('needs_default_duration_specialized_products_days', 'listing_duration_days')
+    WHERE setting_key IN ('needs_default_duration_procurement_sourcing_days', 'listing_duration_days')
       AND (country = NEW.country OR country IS NULL)
     ORDER BY country NULLS LAST
     LIMIT 1;

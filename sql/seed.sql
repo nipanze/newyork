@@ -1351,9 +1351,9 @@ FROM (VALUES
   ('Loans', NULL::text, 'listing_duration_days', 30),
   ('Forex', NULL::text, 'forex_listing_duration_days', 7),
   ('Needs', 'machinery_equipment', 'needs_default_duration_machinery_equipment_days', 14),
-  ('Needs', 'professional_services', 'needs_default_duration_professional_services_days', 14),
+  ('Needs', 'business_professional_services', 'needs_default_duration_business_professional_services_days', 14),
   ('Needs', 'transport_logistics', 'needs_default_duration_transport_logistics_days', 7),
-  ('Needs', 'specialized_products', 'needs_default_duration_specialized_products_days', 14),
+  ('Needs', 'procurement_sourcing', 'needs_default_duration_procurement_sourcing_days', 14),
   ('Needs', 'travel_international', 'needs_default_duration_travel_international_days', 14)
 ) AS x(market, category_slug, setting_key, fallback_days)
 LEFT JOIN public.system_settings s
@@ -1391,9 +1391,9 @@ BEGIN
       ('listing_duration_days', 30),
       ('forex_listing_duration_days', 7),
       ('needs_default_duration_machinery_equipment_days', 14),
-      ('needs_default_duration_professional_services_days', 14),
+      ('needs_default_duration_business_professional_services_days', 14),
       ('needs_default_duration_transport_logistics_days', 7),
-      ('needs_default_duration_specialized_products_days', 14),
+      ('needs_default_duration_procurement_sourcing_days', 14),
       ('needs_default_duration_travel_international_days', 14)
     ) AS approved(setting_key, days)
   LOOP
@@ -1568,8 +1568,8 @@ FROM public.needs_requests
 WHERE listed_at IS NULL
    OR category_slug IS NULL
    OR category_slug NOT IN (
-     'machinery_equipment', 'professional_services', 'transport_logistics',
-     'specialized_products', 'travel_international'
+     'machinery_equipment', 'business_professional_services', 'transport_logistics',
+     'procurement_sourcing', 'travel_international'
    )
 ORDER BY listed_at NULLS FIRST, request_id;
 
@@ -1586,8 +1586,8 @@ SELECT 'Needs',
        count(*) FILTER (
          WHERE category_slug IS NULL
             OR category_slug NOT IN (
-              'machinery_equipment', 'professional_services', 'transport_logistics',
-              'specialized_products', 'travel_international'
+              'machinery_equipment', 'business_professional_services', 'transport_logistics',
+              'procurement_sourcing', 'travel_international'
             )
        )
 FROM public.needs_requests
@@ -1646,9 +1646,9 @@ BEGIN
     WHEN 'needs_requests' THEN
       v_setting_key := CASE NEW.category_slug
         WHEN 'machinery_equipment' THEN 'needs_default_duration_machinery_equipment_days'
-        WHEN 'professional_services' THEN 'needs_default_duration_professional_services_days'
+        WHEN 'business_professional_services' THEN 'needs_default_duration_business_professional_services_days'
         WHEN 'transport_logistics' THEN 'needs_default_duration_transport_logistics_days'
-        WHEN 'specialized_products' THEN 'needs_default_duration_specialized_products_days'
+        WHEN 'procurement_sourcing' THEN 'needs_default_duration_procurement_sourcing_days'
         WHEN 'travel_international' THEN 'needs_default_duration_travel_international_days'
         ELSE NULL
       END;
@@ -2084,26 +2084,26 @@ WITH test_needs AS (
     ('transport_logistics', 'Livestock transport to market', 'Looking for suitable livestock transport with careful handling.', 350000, 'Soroti', 'Within 30 days', '{"load_type":"Livestock","distance_km":60}'::jsonb),
     ('transport_logistics', 'Pickup truck for farm supplies', 'Need a pickup to collect seed and fertilizer from town.', 180000, 'Masaka', 'Flexible', '{"load_type":"Farm supplies","distance_km":40}'::jsonb),
     ('transport_logistics', 'Water tank delivery', 'Seeking transport for a 5,000 litre water tank to a rural home.', 260000, 'Luwero', 'This month', '{"load_type":"Water tank","distance_km":55}'::jsonb),
-    ('professional_services', 'Bookkeeping support for small business', 'Need monthly bookkeeping and a simple income and expense report.', 300000, 'Kampala', 'Within 30 days', '{"service_needed":"Bookkeeping","duration":"Monthly"}'::jsonb),
-    ('professional_services', 'Company registration guidance', 'Looking for help preparing and submitting a small company registration.', 250000, 'Kampala', 'This month', '{"service_needed":"Company registration"}'::jsonb),
-    ('professional_services', 'Tax return preparation', 'Need an accountant to prepare a small business tax return.', 400000, 'Mbarara', 'Urgent', '{"service_needed":"Tax advisory"}'::jsonb),
-    ('professional_services', 'Architectural plan review', 'Seeking a qualified architect to review house plans before construction.', 500000, 'Jinja', 'Within 30 days', '{"service_needed":"Architecture"}'::jsonb),
-    ('professional_services', 'Website setup for local cafe', 'Need a simple mobile-friendly website with menu and contact details.', 900000, 'Kampala', 'Flexible', '{"service_needed":"Web development"}'::jsonb),
-    ('professional_services', 'Employment contract review', 'Looking for a legal professional to review a draft employment contract.', 350000, 'Entebbe', 'This month', '{"service_needed":"Legal review"}'::jsonb),
-    ('professional_services', 'Electrical inspection for rental units', 'Need an electrician to inspect wiring and provide a safety report.', 450000, 'Mukono', 'Within 30 days', '{"service_needed":"Electrical inspection"}'::jsonb),
-    ('professional_services', 'Business logo and brand guide', 'Seeking a designer for a logo and a short brand usage guide.', 500000, 'Kampala', 'Flexible', '{"service_needed":"Graphic design"}'::jsonb),
-    ('professional_services', 'Bookkeeping cleanup', 'Need help organizing six months of receipts and sales records.', 280000, 'Fort Portal', 'This month', '{"service_needed":"Bookkeeping cleanup"}'::jsonb),
-    ('professional_services', 'Land survey for family plot', 'Looking for a licensed surveyor to mark plot boundaries.', 650000, 'Hoima', 'Within 30 days', '{"service_needed":"Land survey"}'::jsonb),
-    ('specialized_products', 'Laptop batteries for repair shop', 'Need a batch of replacement laptop batteries for common models.', 750000, 'Kampala', 'Within 30 days', '{"item_needed":"Laptop batteries","quantity":10}'::jsonb),
-    ('specialized_products', 'Laboratory glassware set', 'Seeking basic lab glassware for a secondary school science lab.', 480000, 'Iganga', 'This month', '{"item_needed":"Lab glassware","quantity":20}'::jsonb),
-    ('specialized_products', 'Solar charge controllers', 'Need reliable charge controllers compatible with a small solar installation.', 600000, 'Lira', 'Flexible', '{"item_needed":"Solar controllers","quantity":5}'::jsonb),
-    ('specialized_products', 'Food-grade packaging pouches', 'Looking for resealable pouches for a small roasted coffee business.', 320000, 'Kampala', 'Within 30 days', '{"item_needed":"Packaging pouches","quantity":500}'::jsonb),
-    ('specialized_products', 'Water quality testing kit', 'Need a field kit for checking drinking water quality at community wells.', 900000, 'Arua', 'Urgent', '{"item_needed":"Water testing kit","quantity":2}'::jsonb),
-    ('specialized_products', 'Industrial sewing machine parts', 'Seeking replacement parts for a commercial sewing machine.', 240000, 'Mbale', 'This month', '{"item_needed":"Sewing machine parts"}'::jsonb),
-    ('specialized_products', 'Protective work gloves', 'Need durable gloves for a small construction crew.', 180000, 'Wakiso', 'Within 30 days', '{"item_needed":"Work gloves","quantity":30}'::jsonb),
-    ('specialized_products', 'Point of sale barcode scanner', 'Looking for a USB barcode scanner compatible with a laptop POS.', 210000, 'Kampala', 'Flexible', '{"item_needed":"Barcode scanner","quantity":2}'::jsonb),
-    ('specialized_products', 'Medical examination gloves', 'Need disposable examination gloves for a community clinic.', 260000, 'Mbarara', 'Urgent', '{"item_needed":"Examination gloves","quantity":20}'::jsonb),
-    ('specialized_products', 'Bee keeping starter equipment', 'Seeking protective suits, smokers and hive tools for a new apiary.', 550000, 'Kiboga', 'This month', '{"item_needed":"Beekeeping equipment"}'::jsonb),
+    ('business_professional_services', 'Bookkeeping support for small business', 'Need monthly bookkeeping and a simple income and expense report.', 300000, 'Kampala', 'Within 30 days', '{"service_needed":"Bookkeeping","duration":"Monthly"}'::jsonb),
+    ('business_professional_services', 'Company registration guidance', 'Looking for help preparing and submitting a small company registration.', 250000, 'Kampala', 'This month', '{"service_needed":"Company registration"}'::jsonb),
+    ('business_professional_services', 'Tax return preparation', 'Need an accountant to prepare a small business tax return.', 400000, 'Mbarara', 'Urgent', '{"service_needed":"Tax advisory"}'::jsonb),
+    ('business_professional_services', 'Architectural plan review', 'Seeking a qualified architect to review house plans before construction.', 500000, 'Jinja', 'Within 30 days', '{"service_needed":"Architecture"}'::jsonb),
+    ('technology_digital', 'Website setup for local cafe', 'Need a simple mobile-friendly website with menu and contact details.', 900000, 'Kampala', 'Flexible', '{"system_type":"Website development"}'::jsonb),
+    ('business_professional_services', 'Employment contract review', 'Looking for a legal professional to review a draft employment contract.', 350000, 'Entebbe', 'This month', '{"service_needed":"Legal review"}'::jsonb),
+    ('construction_building', 'Electrical inspection for rental units', 'Need an electrician to inspect wiring and provide a safety report.', 450000, 'Mukono', 'Within 30 days', '{"project_type":"Electrical inspection","project_size":"Rental units"}'::jsonb),
+    ('technology_digital', 'Business logo and brand guide', 'Seeking a designer for a logo and a short brand usage guide.', 500000, 'Kampala', 'Flexible', '{"service_needed":"Graphic design"}'::jsonb),
+    ('business_professional_services', 'Bookkeeping cleanup', 'Need help organizing six months of receipts and sales records.', 280000, 'Fort Portal', 'This month', '{"service_needed":"Bookkeeping cleanup"}'::jsonb),
+    ('construction_building', 'Land survey for family plot', 'Looking for a licensed surveyor to mark plot boundaries.', 650000, 'Hoima', 'Within 30 days', '{"project_type":"Land survey","project_size":"Family plot"}'::jsonb),
+    ('procurement_sourcing', 'Laptop batteries for repair shop', 'Need a batch of replacement laptop batteries for common models.', 750000, 'Kampala', 'Within 30 days', '{"item_needed":"Laptop batteries","quantity":10}'::jsonb),
+    ('procurement_sourcing', 'Laboratory glassware set', 'Seeking basic lab glassware for a secondary school science lab.', 480000, 'Iganga', 'This month', '{"item_needed":"Lab glassware","quantity":20}'::jsonb),
+    ('procurement_sourcing', 'Solar charge controllers', 'Need reliable charge controllers compatible with a small solar installation.', 600000, 'Lira', 'Flexible', '{"item_needed":"Solar controllers","quantity":5}'::jsonb),
+    ('procurement_sourcing', 'Food-grade packaging pouches', 'Looking for resealable pouches for a small roasted coffee business.', 320000, 'Kampala', 'Within 30 days', '{"item_needed":"Packaging pouches","quantity":500}'::jsonb),
+    ('procurement_sourcing', 'Water quality testing kit', 'Need a field kit for checking drinking water quality at community wells.', 900000, 'Arua', 'Urgent', '{"item_needed":"Water testing kit","quantity":2}'::jsonb),
+    ('procurement_sourcing', 'Industrial sewing machine parts', 'Seeking replacement parts for a commercial sewing machine.', 240000, 'Mbale', 'This month', '{"item_needed":"Sewing machine parts"}'::jsonb),
+    ('procurement_sourcing', 'Protective work gloves', 'Need durable gloves for a small construction crew.', 180000, 'Wakiso', 'Within 30 days', '{"item_needed":"Work gloves","quantity":30}'::jsonb),
+    ('procurement_sourcing', 'Point of sale barcode scanner', 'Looking for a USB barcode scanner compatible with a laptop POS.', 210000, 'Kampala', 'Flexible', '{"item_needed":"Barcode scanner","quantity":2}'::jsonb),
+    ('procurement_sourcing', 'Medical examination gloves', 'Need disposable examination gloves for a community clinic.', 260000, 'Mbarara', 'Urgent', '{"item_needed":"Examination gloves","quantity":20}'::jsonb),
+    ('procurement_sourcing', 'Bee keeping starter equipment', 'Seeking protective suits, smokers and hive tools for a new apiary.', 550000, 'Kiboga', 'This month', '{"item_needed":"Beekeeping equipment"}'::jsonb),
     ('travel_international', 'Visitor visa application guidance', 'Need help understanding visitor visa documents and appointment steps.', 300000, 'Kampala', 'Within 30 days', '{"travel_purpose":"Visit","destination":"United Kingdom"}'::jsonb),
     ('travel_international', 'Flight booking to Nairobi', 'Looking for flight options and booking assistance for a return trip.', 1500000, 'Entebbe', 'This month', '{"travel_purpose":"Business","destination":"Kenya"}'::jsonb),
     ('travel_international', 'Umrah group travel planning', 'Seeking a registered travel operator to explain group Umrah packages.', 2500000, 'Kampala', 'Flexible', '{"travel_purpose":"Umrah","destination":"Saudi Arabia"}'::jsonb),
@@ -2166,9 +2166,14 @@ WITH test_needs AS (
     ('construction_building', 'Repair compound drainage channel', 'Need a builder to repair a blocked and damaged compound drain.', 350000, 'Fort Portal', 'Urgent', '{"project_type":"Drainage","project_size":"Small"}'::jsonb)
   ) AS rows(category_slug, title, specification, budget, location, urgency, details)
   WHERE category_slug IN (
-    'machinery_equipment', 'professional_services',
-    'transport_logistics', 'specialized_products', 'travel_international'
-  )
+    'machinery_equipment', 'business_professional_services',
+    'transport_logistics', 'procurement_sourcing', 'travel_international'
+  ) OR (category_slug = 'technology_digital' AND title IN (
+      'Website setup for local cafe', 'Business logo and brand guide'
+    ))
+    OR (category_slug = 'construction_building' AND title IN (
+      'Electrical inspection for rental units', 'Land survey for family plot'
+    ))
 ), ranked_needs AS (
   SELECT row_number() OVER (
     PARTITION BY category_slug ORDER BY title
@@ -2230,12 +2235,27 @@ SELECT
   COALESCE((SELECT name FROM public.need_categories WHERE slug = numbered.category_slug),
            initcap(replace(numbered.category_slug, '_', ' '))),
   numbered.category_slug,
-  CASE numbered.category_slug
-    WHEN 'machinery_equipment' THEN 'excavator_hire'
-    WHEN 'transport_logistics' THEN 'heavy_haulage'
-    WHEN 'professional_services' THEN 'company_registration'
-    WHEN 'specialized_products' THEN 'bulk_procurement'
-    WHEN 'travel_international' THEN 'visa_assistance'
+  CASE
+    WHEN numbered.category_slug = 'machinery_equipment' THEN 'excavator_hire'
+    WHEN numbered.category_slug = 'transport_logistics' THEN 'heavy_haulage'
+    WHEN numbered.category_slug = 'business_professional_services'
+      AND numbered.title IN ('Bookkeeping support for small business', 'Tax return preparation', 'Bookkeeping cleanup') THEN 'accounting_tax'
+    WHEN numbered.category_slug = 'business_professional_services'
+      AND numbered.title = 'Architectural plan review' THEN 'architecture_services'
+    WHEN numbered.category_slug = 'business_professional_services'
+      AND numbered.title = 'Employment contract review' THEN 'legal_services'
+    WHEN numbered.category_slug = 'technology_digital'
+      AND numbered.title = 'Business logo and brand guide' THEN NULL
+    WHEN numbered.category_slug = 'business_professional_services'
+      AND numbered.title = 'Company registration guidance' THEN 'company_registration'
+    WHEN numbered.category_slug = 'business_professional_services' THEN 'company_registration'
+    WHEN numbered.category_slug = 'technology_digital' THEN 'website_development'
+    WHEN numbered.category_slug = 'construction_building'
+      AND numbered.title = 'Electrical inspection for rental units' THEN 'electrical_works'
+    WHEN numbered.category_slug = 'construction_building'
+      AND numbered.title = 'Land survey for family plot' THEN 'surveying_services'
+    WHEN numbered.category_slug = 'procurement_sourcing' THEN 'bulk_procurement'
+    WHEN numbered.category_slug = 'travel_international' THEN 'visa_assistance'
     ELSE NULL
   END,
   details,

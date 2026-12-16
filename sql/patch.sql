@@ -63,9 +63,9 @@ insert into public.need_categories
 values
   ('machinery_equipment', 'Machinery & Equipment', '🚜', 1, 'Heavy machinery and equipment hire, with or without an operator', true),
   ('transport_logistics', 'Transport & Logistics', '🚚', 2, 'Moving, hauling, delivery and cold chain', true),
-  ('specialized_products', 'Procurement & Sourcing', '🔎', 3, 'Buying, importing and finding hard-to-get products', true),
+  ('procurement_sourcing', 'Procurement & Sourcing', '🔎', 3, 'Buying, importing and finding hard-to-get products', true),
   ('construction_building', 'Construction & Building', '🏗️', 4, 'Contractors, trades and surveying', true),
-  ('professional_services', 'Business & Professional Services', '💼', 5, 'Consulting, legal, accounting, HR and design', true),
+  ('business_professional_services', 'Business & Professional Services', '💼', 5, 'Consulting, legal, accounting, HR and design', true),
   ('travel_international', 'Travel & International', '✈️', 6, 'Bookings, visas, tours and relocation', true),
   ('agriculture_agribusiness', 'Agriculture & Agribusiness', '🌾', 7, 'Farm services, inputs and produce', true),
   ('energy_utilities', 'Energy & Water', '⚡', 8, 'Solar, power backup, boreholes and water systems', true),
@@ -106,15 +106,15 @@ values
   ('product_reviews', 'marketing_promotion', 'Product Reviews', true, 'marketing_promotion', 230, 'content_reach', 'Content & Reach', 30),
   ('i_have_an_audience', 'marketing_promotion', 'I Have an Audience', true, 'marketing_promotion', 240, 'content_reach', 'Content & Reach', 40),
   ('other_marketing_services', 'marketing_promotion', 'Other Marketing Services', true, 'marketing_promotion', 310, 'other', 'Other', 10),
-  ('accounting_tax', 'professional_services', 'Accounting & Tax', true, 'business_professional_services', 110, 'finance_legal', 'Finance & Legal', 10),
-  ('legal_services', 'professional_services', 'Legal Services', true, 'business_professional_services', 120, 'finance_legal', 'Finance & Legal', 20),
-  ('company_registration', 'professional_services', 'Company Registration', true, 'business_professional_services', 130, 'finance_legal', 'Finance & Legal', 30),
-  ('business_consulting', 'professional_services', 'Business Consulting', true, 'business_professional_services', 210, 'advisory', 'Advisory', 10),
-  ('hr_services', 'professional_services', 'HR Services', true, 'business_professional_services', 220, 'advisory', 'Advisory', 20),
-  ('architecture_services', 'professional_services', 'Architecture', true, 'business_professional_services', 310, 'design_engineering', 'Design & Engineering', 10),
-  ('engineering_consulting', 'professional_services', 'Engineering', true, 'business_professional_services', 320, 'design_engineering', 'Design & Engineering', 20),
-  ('driving_school', 'professional_services', 'Driving School / Driver Training', true, 'business_professional_services', 330, 'design_engineering', 'Design & Engineering', 30),
-  ('other_professional', 'professional_services', 'Other Professional Services', true, 'business_professional_services', 410, 'other', 'Other', 10),
+  ('accounting_tax', 'business_professional_services', 'Accounting & Tax', true, 'business_professional_services', 110, 'finance_legal', 'Finance & Legal', 10),
+  ('legal_services', 'business_professional_services', 'Legal Services', true, 'business_professional_services', 120, 'finance_legal', 'Finance & Legal', 20),
+  ('company_registration', 'business_professional_services', 'Company Registration', true, 'business_professional_services', 130, 'finance_legal', 'Finance & Legal', 30),
+  ('business_consulting', 'business_professional_services', 'Business Consulting', true, 'business_professional_services', 210, 'advisory', 'Advisory', 10),
+  ('hr_services', 'business_professional_services', 'HR Services', true, 'business_professional_services', 220, 'advisory', 'Advisory', 20),
+  ('architecture_services', 'business_professional_services', 'Architecture', true, 'business_professional_services', 310, 'design_engineering', 'Design & Engineering', 10),
+  ('engineering_consulting', 'business_professional_services', 'Engineering', true, 'business_professional_services', 320, 'design_engineering', 'Design & Engineering', 20),
+  ('driving_school', 'business_professional_services', 'Driving School / Driver Training', true, 'business_professional_services', 330, 'design_engineering', 'Design & Engineering', 30),
+  ('other_professional', 'business_professional_services', 'Other Professional Services', true, 'business_professional_services', 410, 'other', 'Other', 10),
   ('private_tutoring', 'education_training', 'Private Tutoring', true, 'education_training', 110, 'learning', 'Learning', 10),
   ('online_classes', 'education_training', 'Online Classes', true, 'education_training', 120, 'learning', 'Learning', 20),
   ('exam_preparation', 'education_training', 'Exam Preparation', true, 'education_training', 130, 'learning', 'Learning', 30),
@@ -197,15 +197,15 @@ values
   ('livestock_sourcing', 'agriculture_agribusiness', 'Livestock Sourcing', true, 'agriculture_agribusiness', 220, 'inputs_livestock', 'Inputs & Livestock', 20),
   ('produce_buyers', 'agriculture_agribusiness', 'Produce Buyers', true, 'agriculture_agribusiness', 310, 'market', 'Market', 10),
   ('other_agriculture', 'agriculture_agribusiness', 'Other Agriculture', true, 'agriculture_agribusiness', 320, 'market', 'Market', 20),
-  ('bulk_procurement', 'specialized_products', 'Bulk Procurement', true, 'procurement_sourcing', 110, 'sourcing', 'Sourcing', 10),
-  ('equipment_sourcing', 'specialized_products', 'Equipment Sourcing', true, 'procurement_sourcing', 120, 'sourcing', 'Sourcing', 20),
-  ('imported_products', 'specialized_products', 'Imported Products', true, 'procurement_sourcing', 130, 'sourcing', 'Sourcing', 30),
-  ('hard_to_find_products', 'specialized_products', 'Hard-to-Find Products', true, 'procurement_sourcing', 140, 'sourcing', 'Sourcing', 40),
-  ('electronics_procurement', 'specialized_products', 'Electronics Procurement', true, 'procurement_sourcing', 210, 'parts_supplies', 'Parts & Supplies', 10),
-  ('industrial_parts', 'specialized_products', 'Industrial Parts', true, 'procurement_sourcing', 220, 'parts_supplies', 'Parts & Supplies', 20),
-  ('spare_parts', 'specialized_products', 'Spare Parts', true, 'procurement_sourcing', 230, 'parts_supplies', 'Parts & Supplies', 30),
-  ('medical_supplies', 'specialized_products', 'Medical & Lab Supplies', true, 'procurement_sourcing', 240, 'parts_supplies', 'Parts & Supplies', 40),
-  ('other_procurement', 'specialized_products', 'Other Procurement', true, 'procurement_sourcing', 310, 'other', 'Other', 10),
+  ('bulk_procurement', 'procurement_sourcing', 'Bulk Procurement', true, 'procurement_sourcing', 110, 'sourcing', 'Sourcing', 10),
+  ('equipment_sourcing', 'procurement_sourcing', 'Equipment Sourcing', true, 'procurement_sourcing', 120, 'sourcing', 'Sourcing', 20),
+  ('imported_products', 'procurement_sourcing', 'Imported Products', true, 'procurement_sourcing', 130, 'sourcing', 'Sourcing', 30),
+  ('hard_to_find_products', 'procurement_sourcing', 'Hard-to-Find Products', true, 'procurement_sourcing', 140, 'sourcing', 'Sourcing', 40),
+  ('electronics_procurement', 'procurement_sourcing', 'Electronics Procurement', true, 'procurement_sourcing', 210, 'parts_supplies', 'Parts & Supplies', 10),
+  ('industrial_parts', 'procurement_sourcing', 'Industrial Parts', true, 'procurement_sourcing', 220, 'parts_supplies', 'Parts & Supplies', 20),
+  ('spare_parts', 'procurement_sourcing', 'Spare Parts', true, 'procurement_sourcing', 230, 'parts_supplies', 'Parts & Supplies', 30),
+  ('medical_supplies', 'procurement_sourcing', 'Medical & Lab Supplies', true, 'procurement_sourcing', 240, 'parts_supplies', 'Parts & Supplies', 40),
+  ('other_procurement', 'procurement_sourcing', 'Other Procurement', true, 'procurement_sourcing', 310, 'other', 'Other', 10),
   ('flight_tickets', 'travel_international', 'Flight Tickets & Bookings', true, 'travel_international', 110, 'bookings', 'Bookings', 10),
   ('accommodation', 'travel_international', 'Accommodation', true, 'travel_international', 120, 'bookings', 'Bookings', 20),
   ('airport_transfers', 'travel_international', 'Airport Transfers', true, 'travel_international', 130, 'bookings', 'Bookings', 30),
@@ -231,7 +231,7 @@ on conflict (slug) do update set
 -- the unified v2 catalog, while retaining rows and existing provider selections.
 update public.need_capabilities
 set is_active = false
-where category_slug in ('agriculture_agribusiness', 'beauty_fashion_styling', 'construction_building', 'education_training', 'energy_utilities', 'events_production', 'machinery_equipment', 'marketing_promotion', 'photo_video_music_talent', 'professional_services', 'specialized_products', 'technology_digital', 'transport_logistics', 'travel_international')
+where category_slug in ('agriculture_agribusiness', 'beauty_fashion_styling', 'construction_building', 'education_training', 'energy_utilities', 'events_production', 'machinery_equipment', 'marketing_promotion', 'photo_video_music_talent', 'business_professional_services', 'procurement_sourcing', 'technology_digital', 'transport_logistics', 'travel_international')
   and slug not in ('academic_consulting', 'accommodation', 'accounting_tax', 'actors_actresses', 'advertising_campaigns', 'affiliate_marketing', 'agricultural_transport', 'airport_transfers', 'architecture_services', 'automation_services', 'background_extras', 'backup_power', 'battery_supply', 'borehole_drilling', 'brand_promotion', 'bridal_styling', 'building_contractors', 'bulk_delivery', 'bulk_procurement', 'business_consulting', 'cargo_transport', 'celebration_cakes', 'celebration_catering', 'celebration_makeup', 'celebration_mc_dj', 'cold_chain_transport', 'company_registration', 'computer_training', 'concrete_works', 'construction_materials', 'content_creation', 'courier_delivery', 'crane_hire', 'cybersecurity_services', 'dancers', 'digital_marketing', 'dresses_bridesmaid_outfits', 'driving_school', 'electrical_installation', 'electrical_works', 'electronics_procurement', 'energy_consulting', 'engineering_consulting', 'equipment_sourcing', 'event_decoration', 'event_equipment', 'event_planning', 'event_promotion', 'event_transport', 'exam_preparation', 'excavation_works', 'excavator_hire', 'farm_services', 'flight_tickets', 'generator_hire', 'generator_supply', 'grader_hire', 'hair_styling', 'hajj_umrah', 'hard_to_find_products', 'health_nursing_placements', 'heavy_haulage', 'hr_services', 'i_have_an_audience', 'imported_products', 'industrial_equipment', 'industrial_parts', 'influencer_marketing', 'international_relocation', 'internship_placement', 'irrigation_services', 'it_support', 'language_training', 'legal_services', 'lighting_hire', 'livestock_sourcing', 'loader_hire', 'medical_supplies', 'mixing_mastering', 'mobile_app_development', 'moving_services', 'music_producers', 'music_video_models', 'music_video_stylists', 'networking_services', 'online_classes', 'other_agriculture', 'other_construction', 'other_energy', 'other_events', 'other_logistics', 'other_machinery', 'other_marketing_services', 'other_procurement', 'other_professional', 'other_technology', 'other_travel', 'photography_services', 'plumbing_services', 'private_tutoring', 'produce_buyers', 'product_reviews', 'professional_training', 'recording_studios', 'roofing_services', 'seeds_inputs', 'singers_vocalists', 'social_media_marketing', 'software_development', 'solar_systems', 'songwriters', 'sound_systems', 'spare_parts', 'study_abroad_guidance', 'surveying_services', 'tent_hire', 'tour_packages', 'tractor_hire', 'travel_consultation', 'travel_documentation', 'travel_insurance', 'truck_hire', 'university_admissions', 'vehicle_transport', 'video_editors', 'videography_services', 'visa_assistance', 'vocational_training', 'water_systems', 'website_development');
 
 insert into public.capability_roles
@@ -246,13 +246,13 @@ values
   ('content_creator', 'marketing_promotion', null, 'Content Creator', 'What do you produce?', true),
   ('marketing_manager', 'marketing_promotion', null, 'Marketing Manager', 'What scope?', true),
   ('campaign_project_manager', 'marketing_promotion', null, 'Campaign Project Manager', 'Campaign type?', true),
-  ('accountant_finance_officer', 'professional_services', null, 'Accountant / Finance Officer', 'What area?', true),
-  ('lawyer_legal_officer', 'professional_services', null, 'Lawyer / Legal Officer', 'What area?', true),
-  ('engineer', 'professional_services', null, 'Engineer', 'Which discipline?', true),
-  ('architect_designer', 'professional_services', null, 'Architect / Designer', 'What do you design?', true),
-  ('hr_officer_manager', 'professional_services', null, 'HR Officer / Manager', 'What area?', true),
-  ('consultant', 'professional_services', null, 'Consultant', 'Advisory area?', true),
-  ('business_professional_services_project_manager', 'professional_services', null, 'Project Manager', 'What kind of projects?', true),
+  ('accountant_finance_officer', 'business_professional_services', null, 'Accountant / Finance Officer', 'What area?', true),
+  ('lawyer_legal_officer', 'business_professional_services', null, 'Lawyer / Legal Officer', 'What area?', true),
+  ('engineer', 'business_professional_services', null, 'Engineer', 'Which discipline?', true),
+  ('architect_designer', 'business_professional_services', null, 'Architect / Designer', 'What do you design?', true),
+  ('hr_officer_manager', 'business_professional_services', null, 'HR Officer / Manager', 'What area?', true),
+  ('consultant', 'business_professional_services', null, 'Consultant', 'Advisory area?', true),
+  ('business_professional_services_project_manager', 'business_professional_services', null, 'Project Manager', 'What kind of projects?', true),
   ('teacher_tutor', 'education_training', null, 'Teacher / Tutor', 'What do you teach?', true),
   ('trainer_instructor', 'education_training', null, 'Trainer / Instructor', 'Training field?', true),
   ('placement_coordinator', 'education_training', null, 'Placement Coordinator', 'What placements?', true),
@@ -292,9 +292,9 @@ values
   ('agronomist_extension_officer', 'agriculture_agribusiness', null, 'Agronomist / Extension Officer', 'What focus?', true),
   ('veterinary_livestock_officer', 'agriculture_agribusiness', null, 'Veterinary / Livestock Officer', 'What animals?', true),
   ('farm_worker_operator', 'agriculture_agribusiness', null, 'Farm Worker / Operator', 'What work?', true),
-  ('procurement_officer_manager', 'specialized_products', null, 'Procurement Officer / Manager', 'What do you buy?', true),
-  ('sourcing_agent', 'specialized_products', null, 'Sourcing Agent', 'Where do you source?', true),
-  ('clearing_customs_agent', 'specialized_products', null, 'Clearing & Customs Agent', 'What do you handle?', true),
+  ('procurement_officer_manager', 'procurement_sourcing', null, 'Procurement Officer / Manager', 'What do you buy?', true),
+  ('sourcing_agent', 'procurement_sourcing', null, 'Sourcing Agent', 'Where do you source?', true),
+  ('clearing_customs_agent', 'procurement_sourcing', null, 'Clearing & Customs Agent', 'What do you handle?', true),
   ('travel_agent_consultant', 'travel_international', null, 'Travel Agent / Consultant', 'What do you handle?', true),
   ('tour_guide', 'travel_international', null, 'Tour Guide', 'What tours?', true),
   ('driver_guide', 'travel_international', null, 'Driver-Guide', 'What vehicle?', true),
@@ -310,7 +310,7 @@ on conflict (slug) do update set
 -- Project Manager entries therefore use distinct category-prefixed slugs.
 update public.capability_roles
 set is_active = false
-where category_slug in ('agriculture_agribusiness', 'beauty_fashion_styling', 'construction_building', 'education_training', 'energy_utilities', 'events_production', 'machinery_equipment', 'marketing_promotion', 'photo_video_music_talent', 'professional_services', 'specialized_products', 'technology_digital', 'transport_logistics', 'travel_international')
+where category_slug in ('agriculture_agribusiness', 'beauty_fashion_styling', 'construction_building', 'education_training', 'energy_utilities', 'events_production', 'machinery_equipment', 'marketing_promotion', 'photo_video_music_talent', 'business_professional_services', 'procurement_sourcing', 'technology_digital', 'transport_logistics', 'travel_international')
   and slug not in ('accountant_finance_officer', 'agronomist_extension_officer', 'architect_designer', 'audio_engineer_producer', 'borehole_water_technician', 'business_professional_services_project_manager', 'campaign_project_manager', 'caterer_chef', 'clearing_customs_agent', 'construction_building_project_manager', 'consultant', 'content_creator', 'developer', 'dispatcher_coordinator', 'driver', 'driving_instructor', 'driver_guide', 'energy_engineer', 'energy_water_project_manager', 'engineer', 'equipment_mechanic', 'event_crew_technician', 'event_manager_planner', 'event_supervisor', 'farm_manager', 'farm_worker_operator', 'fleet_equipment_manager', 'fleet_operations_manager', 'foreman_supervisor', 'hair_stylist', 'hr_officer_manager', 'it_technician', 'lawyer_legal_officer', 'loader_mover', 'machine_operator', 'makeup_artist', 'marketer_specialist', 'marketing_manager', 'mc_dj', 'operations_manager', 'performer_talent', 'photographer_videographer', 'placement_coordinator', 'procurement_officer_manager', 'production_manager', 'programme_manager', 'project_manager', 'salon_studio_manager', 'security_specialist', 'site_manager', 'site_supervisor', 'skilled_tradesperson', 'solar_electrical_technician', 'sourcing_agent', 'stylist_designer', 'surveyor', 'teacher_tutor', 'team_lead_manager', 'tour_guide', 'trainer_instructor', 'travel_agent_consultant', 'veterinary_livestock_officer');
 
 insert into public.role_kinds (role_slug, slug, name, sort_order)
@@ -1333,9 +1333,9 @@ insert into public.need_categories (slug, name, icon, sort_order, description, i
 values
   ('machinery_equipment', 'Machinery & Equipment', '🚜', 1, 'Heavy machinery and equipment hire, with or without an operator', true),
   ('transport_logistics', 'Transport & Logistics', '🚚', 2, 'Moving, hauling, delivery and cold chain', true),
-  ('specialized_products', 'Procurement & Sourcing', '🔎', 3, 'Buying, importing and finding hard-to-get products', true),
+  ('procurement_sourcing', 'Procurement & Sourcing', '🔎', 3, 'Buying, importing and finding hard-to-get products', true),
   ('construction_building', 'Construction & Building', '🏗️', 4, 'Contractors, trades and surveying', true),
-  ('professional_services', 'Business & Professional Services', '💼', 5, 'Consulting, legal, accounting, HR and design', true),
+  ('business_professional_services', 'Business & Professional Services', '💼', 5, 'Consulting, legal, accounting, HR and design', true),
   ('travel_international', 'Travel & International', '✈️', 6, 'Bookings, visas, tours and relocation', true),
   ('agriculture_agribusiness', 'Agriculture & Agribusiness', '🌾', 7, 'Farm services, inputs and produce', true),
   ('energy_utilities', 'Energy & Water', '⚡', 8, 'Solar, power backup, boreholes and water systems', true),
@@ -1374,15 +1374,15 @@ values
   ('product_reviews', 'marketing_promotion', 'Product Reviews', true, 'marketing_promotion', 230, 'content_reach', 'Content & Reach', 30, 'service'),
   ('i_have_an_audience', 'marketing_promotion', 'I Have an Audience', true, 'marketing_promotion', 240, 'content_reach', 'Content & Reach', 40, 'service'),
   ('other_marketing_services', 'marketing_promotion', 'Other Marketing Services', true, 'marketing_promotion', 310, 'other', 'Other', 10, 'service'),
-  ('accounting_tax', 'professional_services', 'Accounting & Tax', true, 'business_professional_services', 110, 'finance_legal', 'Finance & Legal', 10, 'service'),
-  ('legal_services', 'professional_services', 'Legal Services', true, 'business_professional_services', 120, 'finance_legal', 'Finance & Legal', 20, 'service'),
-  ('company_registration', 'professional_services', 'Company Registration', true, 'business_professional_services', 130, 'finance_legal', 'Finance & Legal', 30, 'service'),
-  ('business_consulting', 'professional_services', 'Business Consulting', true, 'business_professional_services', 210, 'advisory', 'Advisory', 10, 'service'),
-  ('hr_services', 'professional_services', 'HR Services', true, 'business_professional_services', 220, 'advisory', 'Advisory', 20, 'service'),
-  ('architecture_services', 'professional_services', 'Architecture', true, 'business_professional_services', 310, 'design_engineering', 'Design & Engineering', 10, 'service'),
-  ('engineering_consulting', 'professional_services', 'Engineering', true, 'business_professional_services', 320, 'design_engineering', 'Design & Engineering', 20, 'service'),
-  ('driving_school_driver_training', 'professional_services', 'Driving School / Driver Training', true, 'business_professional_services', 330, 'design_engineering', 'Design & Engineering', 30, 'service'),
-  ('other_professional', 'professional_services', 'Other Professional Services', true, 'business_professional_services', 410, 'other', 'Other', 10, 'service'),
+  ('accounting_tax', 'business_professional_services', 'Accounting & Tax', true, 'business_professional_services', 110, 'finance_legal', 'Finance & Legal', 10, 'service'),
+  ('legal_services', 'business_professional_services', 'Legal Services', true, 'business_professional_services', 120, 'finance_legal', 'Finance & Legal', 20, 'service'),
+  ('company_registration', 'business_professional_services', 'Company Registration', true, 'business_professional_services', 130, 'finance_legal', 'Finance & Legal', 30, 'service'),
+  ('business_consulting', 'business_professional_services', 'Business Consulting', true, 'business_professional_services', 210, 'advisory', 'Advisory', 10, 'service'),
+  ('hr_services', 'business_professional_services', 'HR Services', true, 'business_professional_services', 220, 'advisory', 'Advisory', 20, 'service'),
+  ('architecture_services', 'business_professional_services', 'Architecture', true, 'business_professional_services', 310, 'design_engineering', 'Design & Engineering', 10, 'service'),
+  ('engineering_consulting', 'business_professional_services', 'Engineering', true, 'business_professional_services', 320, 'design_engineering', 'Design & Engineering', 20, 'service'),
+  ('driving_school_driver_training', 'business_professional_services', 'Driving School / Driver Training', true, 'business_professional_services', 330, 'design_engineering', 'Design & Engineering', 30, 'service'),
+  ('other_professional', 'business_professional_services', 'Other Professional Services', true, 'business_professional_services', 410, 'other', 'Other', 10, 'service'),
   ('private_tutoring', 'education_training', 'Private Tutoring', true, 'education_training', 110, 'learning', 'Learning', 10, 'service'),
   ('online_classes', 'education_training', 'Online Classes', true, 'education_training', 120, 'learning', 'Learning', 20, 'service'),
   ('exam_preparation', 'education_training', 'Exam Preparation', true, 'education_training', 130, 'learning', 'Learning', 30, 'service'),
@@ -1465,15 +1465,15 @@ values
   ('livestock_sourcing', 'agriculture_agribusiness', 'Livestock Sourcing', true, 'agriculture_agribusiness', 220, 'inputs_livestock', 'Inputs & Livestock', 20, 'service'),
   ('produce_buyers', 'agriculture_agribusiness', 'Produce Buyers', true, 'agriculture_agribusiness', 310, 'market', 'Market', 10, 'service'),
   ('other_agriculture', 'agriculture_agribusiness', 'Other Agriculture', true, 'agriculture_agribusiness', 320, 'market', 'Market', 20, 'service'),
-  ('bulk_procurement', 'specialized_products', 'Bulk Procurement', true, 'procurement_sourcing', 110, 'sourcing', 'Sourcing', 10, 'service'),
-  ('equipment_sourcing', 'specialized_products', 'Equipment Sourcing', true, 'procurement_sourcing', 120, 'sourcing', 'Sourcing', 20, 'service'),
-  ('imported_products', 'specialized_products', 'Imported Products', true, 'procurement_sourcing', 130, 'sourcing', 'Sourcing', 30, 'service'),
-  ('hard_to_find_products', 'specialized_products', 'Hard-to-Find Products', true, 'procurement_sourcing', 140, 'sourcing', 'Sourcing', 40, 'service'),
-  ('electronics_procurement', 'specialized_products', 'Electronics Procurement', true, 'procurement_sourcing', 210, 'parts_supplies', 'Parts & Supplies', 10, 'service'),
-  ('industrial_parts', 'specialized_products', 'Industrial Parts', true, 'procurement_sourcing', 220, 'parts_supplies', 'Parts & Supplies', 20, 'service'),
-  ('spare_parts', 'specialized_products', 'Spare Parts', true, 'procurement_sourcing', 230, 'parts_supplies', 'Parts & Supplies', 30, 'service'),
-  ('medical_lab_supplies', 'specialized_products', 'Medical & Lab Supplies', true, 'procurement_sourcing', 240, 'parts_supplies', 'Parts & Supplies', 40, 'service'),
-  ('other_procurement', 'specialized_products', 'Other Procurement', true, 'procurement_sourcing', 310, 'other', 'Other', 10, 'service'),
+  ('bulk_procurement', 'procurement_sourcing', 'Bulk Procurement', true, 'procurement_sourcing', 110, 'sourcing', 'Sourcing', 10, 'service'),
+  ('equipment_sourcing', 'procurement_sourcing', 'Equipment Sourcing', true, 'procurement_sourcing', 120, 'sourcing', 'Sourcing', 20, 'service'),
+  ('imported_products', 'procurement_sourcing', 'Imported Products', true, 'procurement_sourcing', 130, 'sourcing', 'Sourcing', 30, 'service'),
+  ('hard_to_find_products', 'procurement_sourcing', 'Hard-to-Find Products', true, 'procurement_sourcing', 140, 'sourcing', 'Sourcing', 40, 'service'),
+  ('electronics_procurement', 'procurement_sourcing', 'Electronics Procurement', true, 'procurement_sourcing', 210, 'parts_supplies', 'Parts & Supplies', 10, 'service'),
+  ('industrial_parts', 'procurement_sourcing', 'Industrial Parts', true, 'procurement_sourcing', 220, 'parts_supplies', 'Parts & Supplies', 20, 'service'),
+  ('spare_parts', 'procurement_sourcing', 'Spare Parts', true, 'procurement_sourcing', 230, 'parts_supplies', 'Parts & Supplies', 30, 'service'),
+  ('medical_lab_supplies', 'procurement_sourcing', 'Medical & Lab Supplies', true, 'procurement_sourcing', 240, 'parts_supplies', 'Parts & Supplies', 40, 'service'),
+  ('other_procurement', 'procurement_sourcing', 'Other Procurement', true, 'procurement_sourcing', 310, 'other', 'Other', 10, 'service'),
   ('flight_tickets', 'travel_international', 'Flight Tickets & Bookings', true, 'travel_international', 110, 'bookings', 'Bookings', 10, 'service'),
   ('accommodation', 'travel_international', 'Accommodation', true, 'travel_international', 120, 'bookings', 'Bookings', 20, 'service'),
   ('airport_transfers', 'travel_international', 'Airport Transfers', true, 'travel_international', 130, 'bookings', 'Bookings', 30, 'service'),
@@ -1508,14 +1508,14 @@ values
   ('work_content_creator', 'marketing_promotion', 'Content Creator', true, 'marketing_promotion', 20, 'work_roles', 'Work Roles', 20, 'work'),
   ('work_marketing_manager', 'marketing_promotion', 'Marketing Manager', true, 'marketing_promotion', 30, 'work_roles', 'Work Roles', 30, 'work'),
   ('work_campaign_project_manager', 'marketing_promotion', 'Campaign Project Manager', true, 'marketing_promotion', 40, 'work_roles', 'Work Roles', 40, 'work'),
-  ('work_accountant_finance_officer', 'professional_services', 'Accountant / Finance Officer', true, 'business_professional_services', 10, 'work_roles', 'Work Roles', 10, 'work'),
-  ('work_lawyer_legal_officer', 'professional_services', 'Lawyer / Legal Officer', true, 'business_professional_services', 20, 'work_roles', 'Work Roles', 20, 'work'),
-  ('work_engineer', 'professional_services', 'Engineer', true, 'business_professional_services', 30, 'work_roles', 'Work Roles', 30, 'work'),
-  ('work_architect_designer', 'professional_services', 'Architect / Designer', true, 'business_professional_services', 40, 'work_roles', 'Work Roles', 40, 'work'),
-  ('work_hr_officer_manager', 'professional_services', 'HR Officer / Manager', true, 'business_professional_services', 50, 'work_roles', 'Work Roles', 50, 'work'),
-  ('work_business_administrator_office_manager', 'professional_services', 'Business Administrator / Office Manager', true, 'business_professional_services', 60, 'work_roles', 'Work Roles', 60, 'work'),
-  ('work_consultant', 'professional_services', 'Consultant', true, 'business_professional_services', 70, 'work_roles', 'Work Roles', 70, 'work'),
-  ('work_professional_services_project_manager', 'professional_services', 'Project Manager', true, 'business_professional_services', 80, 'work_roles', 'Work Roles', 80, 'work'),
+  ('work_accountant_finance_officer', 'business_professional_services', 'Accountant / Finance Officer', true, 'business_professional_services', 10, 'work_roles', 'Work Roles', 10, 'work'),
+  ('work_lawyer_legal_officer', 'business_professional_services', 'Lawyer / Legal Officer', true, 'business_professional_services', 20, 'work_roles', 'Work Roles', 20, 'work'),
+  ('work_engineer', 'business_professional_services', 'Engineer', true, 'business_professional_services', 30, 'work_roles', 'Work Roles', 30, 'work'),
+  ('work_architect_designer', 'business_professional_services', 'Architect / Designer', true, 'business_professional_services', 40, 'work_roles', 'Work Roles', 40, 'work'),
+  ('work_hr_officer_manager', 'business_professional_services', 'HR Officer / Manager', true, 'business_professional_services', 50, 'work_roles', 'Work Roles', 50, 'work'),
+  ('work_business_administrator_office_manager', 'business_professional_services', 'Business Administrator / Office Manager', true, 'business_professional_services', 60, 'work_roles', 'Work Roles', 60, 'work'),
+  ('work_consultant', 'business_professional_services', 'Consultant', true, 'business_professional_services', 70, 'work_roles', 'Work Roles', 70, 'work'),
+  ('work_business_professional_services_project_manager', 'business_professional_services', 'Project Manager', true, 'business_professional_services', 80, 'work_roles', 'Work Roles', 80, 'work'),
   ('work_teacher_tutor', 'education_training', 'Teacher / Tutor', true, 'education_training', 10, 'work_roles', 'Work Roles', 10, 'work'),
   ('work_trainer_instructor', 'education_training', 'Trainer / Instructor', true, 'education_training', 20, 'work_roles', 'Work Roles', 20, 'work'),
   ('work_placement_coordinator', 'education_training', 'Placement Coordinator', true, 'education_training', 30, 'work_roles', 'Work Roles', 30, 'work'),
@@ -1555,9 +1555,9 @@ values
   ('work_agronomist_extension_officer', 'agriculture_agribusiness', 'Agronomist / Extension Officer', true, 'agriculture_agribusiness', 20, 'work_roles', 'Work Roles', 20, 'work'),
   ('work_veterinary_livestock_officer', 'agriculture_agribusiness', 'Veterinary / Livestock Officer', true, 'agriculture_agribusiness', 30, 'work_roles', 'Work Roles', 30, 'work'),
   ('work_farm_worker_operator', 'agriculture_agribusiness', 'Farm Worker / Operator', true, 'agriculture_agribusiness', 40, 'work_roles', 'Work Roles', 40, 'work'),
-  ('work_procurement_officer_manager', 'specialized_products', 'Procurement Officer / Manager', true, 'procurement_sourcing', 10, 'work_roles', 'Work Roles', 10, 'work'),
-  ('work_sourcing_agent', 'specialized_products', 'Sourcing Agent', true, 'procurement_sourcing', 20, 'work_roles', 'Work Roles', 20, 'work'),
-  ('work_clearing_customs_agent', 'specialized_products', 'Clearing & Customs Agent', true, 'procurement_sourcing', 30, 'work_roles', 'Work Roles', 30, 'work'),
+  ('work_procurement_officer_manager', 'procurement_sourcing', 'Procurement Officer / Manager', true, 'procurement_sourcing', 10, 'work_roles', 'Work Roles', 10, 'work'),
+  ('work_sourcing_agent', 'procurement_sourcing', 'Sourcing Agent', true, 'procurement_sourcing', 20, 'work_roles', 'Work Roles', 20, 'work'),
+  ('work_clearing_customs_agent', 'procurement_sourcing', 'Clearing & Customs Agent', true, 'procurement_sourcing', 30, 'work_roles', 'Work Roles', 30, 'work'),
   ('work_travel_agent_consultant', 'travel_international', 'Travel Agent / Consultant', true, 'travel_international', 10, 'work_roles', 'Work Roles', 10, 'work'),
   ('work_tour_guide', 'travel_international', 'Tour Guide', true, 'travel_international', 20, 'work_roles', 'Work Roles', 20, 'work'),
   ('work_driver_guide', 'travel_international', 'Driver-Guide', true, 'travel_international', 30, 'work_roles', 'Work Roles', 30, 'work'),
@@ -1584,14 +1584,14 @@ values
   ('content_creator', 'marketing_promotion', 'work_content_creator', 'Content Creator', 'What do you produce?', true),
   ('marketing_manager', 'marketing_promotion', 'work_marketing_manager', 'Marketing Manager', 'What scope?', true),
   ('campaign_project_manager', 'marketing_promotion', 'work_campaign_project_manager', 'Campaign Project Manager', 'Campaign type?', true),
-  ('accountant_finance_officer', 'professional_services', 'work_accountant_finance_officer', 'Accountant / Finance Officer', 'What area?', true),
-  ('lawyer_legal_officer', 'professional_services', 'work_lawyer_legal_officer', 'Lawyer / Legal Officer', 'What area?', true),
-  ('engineer', 'professional_services', 'work_engineer', 'Engineer', 'Which discipline?', true),
-  ('architect_designer', 'professional_services', 'work_architect_designer', 'Architect / Designer', 'What do you design?', true),
-  ('hr_officer_manager', 'professional_services', 'work_hr_officer_manager', 'HR Officer / Manager', 'What area?', true),
-  ('business_administrator_office_manager', 'professional_services', 'work_business_administrator_office_manager', 'Business Administrator / Office Manager', 'What kind of admin work?', true),
-  ('consultant', 'professional_services', 'work_consultant', 'Consultant', 'Advisory area?', true),
-  ('professional_services_project_manager', 'professional_services', 'work_professional_services_project_manager', 'Project Manager', 'What kind of projects?', true),
+  ('accountant_finance_officer', 'business_professional_services', 'work_accountant_finance_officer', 'Accountant / Finance Officer', 'What area?', true),
+  ('lawyer_legal_officer', 'business_professional_services', 'work_lawyer_legal_officer', 'Lawyer / Legal Officer', 'What area?', true),
+  ('engineer', 'business_professional_services', 'work_engineer', 'Engineer', 'Which discipline?', true),
+  ('architect_designer', 'business_professional_services', 'work_architect_designer', 'Architect / Designer', 'What do you design?', true),
+  ('hr_officer_manager', 'business_professional_services', 'work_hr_officer_manager', 'HR Officer / Manager', 'What area?', true),
+  ('business_administrator_office_manager', 'business_professional_services', 'work_business_administrator_office_manager', 'Business Administrator / Office Manager', 'What kind of admin work?', true),
+  ('consultant', 'business_professional_services', 'work_consultant', 'Consultant', 'Advisory area?', true),
+  ('business_professional_services_project_manager', 'business_professional_services', 'work_business_professional_services_project_manager', 'Project Manager', 'What kind of projects?', true),
   ('teacher_tutor', 'education_training', 'work_teacher_tutor', 'Teacher / Tutor', 'What do you teach?', true),
   ('trainer_instructor', 'education_training', 'work_trainer_instructor', 'Trainer / Instructor', 'Training field?', true),
   ('placement_coordinator', 'education_training', 'work_placement_coordinator', 'Placement Coordinator', 'What placements?', true),
@@ -1631,9 +1631,9 @@ values
   ('agronomist_extension_officer', 'agriculture_agribusiness', 'work_agronomist_extension_officer', 'Agronomist / Extension Officer', 'What focus?', true),
   ('veterinary_livestock_officer', 'agriculture_agribusiness', 'work_veterinary_livestock_officer', 'Veterinary / Livestock Officer', 'What animals?', true),
   ('farm_worker_operator', 'agriculture_agribusiness', 'work_farm_worker_operator', 'Farm Worker / Operator', 'What work?', true),
-  ('procurement_officer_manager', 'specialized_products', 'work_procurement_officer_manager', 'Procurement Officer / Manager', 'What do you buy?', true),
-  ('sourcing_agent', 'specialized_products', 'work_sourcing_agent', 'Sourcing Agent', 'Where do you source?', true),
-  ('clearing_customs_agent', 'specialized_products', 'work_clearing_customs_agent', 'Clearing & Customs Agent', 'What do you handle?', true),
+  ('procurement_officer_manager', 'procurement_sourcing', 'work_procurement_officer_manager', 'Procurement Officer / Manager', 'What do you buy?', true),
+  ('sourcing_agent', 'procurement_sourcing', 'work_sourcing_agent', 'Sourcing Agent', 'Where do you source?', true),
+  ('clearing_customs_agent', 'procurement_sourcing', 'work_clearing_customs_agent', 'Clearing & Customs Agent', 'What do you handle?', true),
   ('travel_agent_consultant', 'travel_international', 'work_travel_agent_consultant', 'Travel Agent / Consultant', 'What do you handle?', true),
   ('tour_guide', 'travel_international', 'work_tour_guide', 'Tour Guide', 'What tours?', true),
   ('driver_guide', 'travel_international', 'work_driver_guide', 'Driver-Guide', 'What vehicle?', true),
@@ -1708,9 +1708,9 @@ values
   ('consultant', 'operations', 'Operations', 20),
   ('consultant', 'finance', 'Finance', 30),
   ('consultant', 'compliance', 'Compliance', 40),
-  ('professional_services_project_manager', 'business', 'Business', 10),
-  ('professional_services_project_manager', 'compliance', 'Compliance', 20),
-  ('professional_services_project_manager', 'operations', 'Operations', 30),
+  ('business_professional_services_project_manager', 'business', 'Business', 10),
+  ('business_professional_services_project_manager', 'compliance', 'Compliance', 20),
+  ('business_professional_services_project_manager', 'operations', 'Operations', 30),
   ('teacher_tutor', 'primary', 'Primary', 10),
   ('teacher_tutor', 'secondary', 'Secondary', 20),
   ('teacher_tutor', 'university', 'University', 30),
@@ -1950,8 +1950,8 @@ values
   ('consultant', 'degree', 'Degree', 10, false),
   ('consultant', 'case_studies', 'Case studies', 20, false),
   ('consultant', '5_years_experience', '5+ years experience', 30, false),
-  ('professional_services_project_manager', 'pmp_prince2', 'PMP / PRINCE2', 10, false),
-  ('professional_services_project_manager', 'led_3_projects', 'Led 3+ projects', 20, false),
+  ('business_professional_services_project_manager', 'pmp_prince2', 'PMP / PRINCE2', 10, false),
+  ('business_professional_services_project_manager', 'led_3_projects', 'Led 3+ projects', 20, false),
   ('teacher_tutor', 'teaching_certificate_degree', 'Teaching certificate / degree', 10, false),
   ('teacher_tutor', 'registered_with_teaching_board', 'Registered with teaching board', 20, false),
   ('teacher_tutor', '2_years_teaching', '2+ years teaching', 30, false),
@@ -4990,7 +4990,7 @@ values
   ('domestic_household', 'Domestic & Household', '🏠', 15, 'House help, childcare, home cooking and care at home', false),
   ('health_medical', 'Health & Medical', '⚕️', 16, 'Nurses, doctors, specialists, clinics and care', false),
   ('business_investment', 'Business & Investment', '💼', 17, 'Angel investors, mentors and startup support', false),
-  ('traditional_cultural', 'Traditional & Cultural Services', '🪘', 18, 'Traditional ceremonies, prayers, healing and culture', false)
+  ('traditional_cultural', 'Traditional & Cultural', '🪘', 18, 'Traditional ceremonies, prayers, healing and culture', false)
 on conflict (slug) do update set name = excluded.name, icon = excluded.icon,
   sort_order = excluded.sort_order, description = excluded.description;
 update public.need_categories set
@@ -5219,7 +5219,7 @@ where slug = 'nurse';
 update public.capability_roles set aliases = array['oncologist','cancer specialist']
 where slug = 'medical_specialist';
 update public.need_capabilities set ui_group_slugs = array[
-  'transport_logistics','education_training','professional_services'
+  'transport_logistics','education_training','business_professional_services'
 ], aliases = array['driving lessons','learn to drive','instructor']
 where slug in ('driving_school','driving_school_driver_training');
 
@@ -6707,9 +6707,9 @@ BEGIN
     WHEN 'needs_requests' THEN
       v_setting_key := CASE NEW.category_slug
         WHEN 'machinery_equipment' THEN 'needs_default_duration_machinery_equipment_days'
-        WHEN 'professional_services' THEN 'needs_default_duration_professional_services_days'
+        WHEN 'business_professional_services' THEN 'needs_default_duration_business_professional_services_days'
         WHEN 'transport_logistics' THEN 'needs_default_duration_transport_logistics_days'
-        WHEN 'specialized_products' THEN 'needs_default_duration_specialized_products_days'
+        WHEN 'procurement_sourcing' THEN 'needs_default_duration_procurement_sourcing_days'
         WHEN 'travel_international' THEN 'needs_default_duration_travel_international_days'
         ELSE NULL
       END;
@@ -7905,10 +7905,10 @@ insert into public.need_capabilities (
   capability_type, verification_policy
 )
 values
-  ('work_interior_designer', 'professional_services', 'Interior Designer',
+  ('work_interior_designer', 'business_professional_services', 'Interior Designer',
    true, 'business_professional_services', 45, 'work_roles', 'Work Roles',
    45, 'work', 'open'),
-  ('work_landscape_designer', 'professional_services', 'Landscape Designer',
+  ('work_landscape_designer', 'business_professional_services', 'Landscape Designer',
    true, 'business_professional_services', 46, 'work_roles', 'Work Roles',
    46, 'work', 'open'),
   ('work_private_tutor', 'education_training', 'Private Tutor / Exam Coach',
@@ -7933,9 +7933,9 @@ insert into public.capability_roles (
   slug, category_slug, capability_slug, name, kind_question, is_active
 )
 values
-  ('interior_designer', 'professional_services', 'work_interior_designer',
+  ('interior_designer', 'business_professional_services', 'work_interior_designer',
    'Interior Designer', 'What do you design?', true),
-  ('landscape_designer', 'professional_services', 'work_landscape_designer',
+  ('landscape_designer', 'business_professional_services', 'work_landscape_designer',
    'Landscape Designer', 'What do you design?', true),
   ('private_tutor', 'education_training', 'work_private_tutor',
    'Private Tutor / Exam Coach', 'What do you teach?', true),
@@ -10779,24 +10779,24 @@ alter table public.need_capabilities drop constraint if exists need_capabilities
 alter table public.need_capabilities add constraint need_capabilities_verification_policy_check check (verification_policy in ('open', 'optional_proof', 'required_proof'));
 
 update public.need_categories as c set name = v.name, sort_order = v.sort_order, is_active = true from (values
-  ('technology_digital', 'Technology', 1),
-  ('marketing_promotion', 'Marketing', 2),
-  ('professional_services', 'Business', 3),
-  ('education_training', 'Education', 4),
-  ('events_production', 'Events', 5),
-  ('photo_video_music_talent', 'Media', 6),
-  ('beauty_fashion_styling', 'Beauty', 7),
-  ('construction_building', 'Construction', 8),
-  ('energy_utilities', 'Energy', 9),
-  ('transport_logistics', 'Transport', 10),
-  ('machinery_equipment', 'Machinery', 11),
-  ('agriculture_agribusiness', 'Agriculture', 12),
-  ('specialized_products', 'Sourcing', 13),
-  ('travel_international', 'Travel', 14),
-  ('domestic_household', 'Domestic', 15),
-  ('health_medical', 'Health', 16),
-  ('traditional_cultural', 'Cultural', 17),
-  ('financial_services', 'Finance', 18)
+  ('technology_digital', 'Technology & Digital', 1),
+  ('marketing_promotion', 'Marketing & Promotion', 2),
+  ('business_professional_services', 'Business & Professional Services', 3),
+  ('education_training', 'Education & Training', 4),
+  ('events_production', 'Events & Celebrations', 5),
+  ('photo_video_music_talent', 'Photo, Video, Music & Talent', 6),
+  ('beauty_fashion_styling', 'Beauty, Fashion & Styling', 7),
+  ('construction_building', 'Construction & Building', 8),
+  ('energy_utilities', 'Energy & Water', 9),
+  ('transport_logistics', 'Transport & Logistics', 10),
+  ('machinery_equipment', 'Machinery & Equipment', 11),
+  ('agriculture_agribusiness', 'Agriculture & Agribusiness', 12),
+  ('procurement_sourcing', 'Procurement & Sourcing', 13),
+  ('travel_international', 'Travel & International', 14),
+  ('domestic_household', 'Domestic & Household', 15),
+  ('health_medical', 'Health & Medical', 16),
+  ('traditional_cultural', 'Traditional & Cultural', 17),
+  ('financial_services', 'Loans and Financing', 18)
 ) as v(slug, name, sort_order) where c.slug = v.slug;
 
 -- Retain the old slug for existing references, but remove its duplicate picker entry.
@@ -10881,7 +10881,7 @@ where old_submission.category_slug = 'business_investment'
 delete from public.provider_company_verification_submissions where category_slug = 'business_investment';
 
 -- The guide has no Other services. Deactivate only service rows that are not in its active list.
-update public.need_capabilities set is_active = false where capability_type = 'service' and category_slug in ('technology_digital', 'marketing_promotion', 'professional_services', 'education_training', 'events_production', 'photo_video_music_talent', 'beauty_fashion_styling', 'construction_building', 'energy_utilities', 'transport_logistics', 'machinery_equipment', 'agriculture_agribusiness', 'specialized_products', 'travel_international', 'domestic_household', 'health_medical', 'traditional_cultural', 'financial_services', 'business_investment') and slug not in (
+update public.need_capabilities set is_active = false where capability_type = 'service' and category_slug in ('technology_digital', 'marketing_promotion', 'business_professional_services', 'education_training', 'events_production', 'photo_video_music_talent', 'beauty_fashion_styling', 'construction_building', 'energy_utilities', 'transport_logistics', 'machinery_equipment', 'agriculture_agribusiness', 'procurement_sourcing', 'travel_international', 'domestic_household', 'health_medical', 'traditional_cultural', 'financial_services', 'business_investment') and slug not in (
   'software_development', 'website_development', 'mobile_app_development', 'automation_services', 'it_support', 'networking_services', 'cybersecurity_services', 'digital_marketing',
   'social_media_marketing', 'advertising_campaigns', 'brand_promotion', 'event_promotion', 'affiliate_marketing', 'content_creation', 'influencer_marketing', 'product_reviews',
   'i_have_an_audience', 'accounting_tax', 'legal_services', 'company_registration', 'business_consulting', 'hr_services', 'private_tutoring', 'online_classes',
@@ -10929,11 +10929,11 @@ update public.need_capabilities as nc set category_slug = v.category_slug, ui_gr
   ('influencer_marketing', 'marketing_promotion', 'content_reach', 'Content & Reach', 2202, 2, 'Influencer Marketing', 'open'),
   ('product_reviews', 'marketing_promotion', 'content_reach', 'Content & Reach', 2203, 3, 'Product Reviews', 'open'),
   ('i_have_an_audience', 'marketing_promotion', 'content_reach', 'Content & Reach', 2204, 4, 'I Have an Audience', 'open'),
-  ('accounting_tax', 'professional_services', 'accounting_legal', 'Accounting & Legal', 3101, 1, 'Accounting & Tax', 'open'),
-  ('legal_services', 'professional_services', 'accounting_legal', 'Accounting & Legal', 3102, 2, 'Legal Services', 'open'),
-  ('company_registration', 'professional_services', 'accounting_legal', 'Accounting & Legal', 3103, 3, 'Company Registration', 'open'),
-  ('business_consulting', 'professional_services', 'advisory', 'Advisory', 3201, 1, 'Business Consulting', 'open'),
-  ('hr_services', 'professional_services', 'advisory', 'Advisory', 3202, 2, 'HR Services', 'open'),
+  ('accounting_tax', 'business_professional_services', 'accounting_legal', 'Accounting & Legal', 3101, 1, 'Accounting & Tax', 'open'),
+  ('legal_services', 'business_professional_services', 'accounting_legal', 'Accounting & Legal', 3102, 2, 'Legal Services', 'open'),
+  ('company_registration', 'business_professional_services', 'accounting_legal', 'Accounting & Legal', 3103, 3, 'Company Registration', 'open'),
+  ('business_consulting', 'business_professional_services', 'advisory', 'Advisory', 3201, 1, 'Business Consulting', 'open'),
+  ('hr_services', 'business_professional_services', 'advisory', 'Advisory', 3202, 2, 'HR Services', 'open'),
   ('private_tutoring', 'education_training', 'learning', 'Learning', 4101, 1, 'Private Tutoring', 'open'),
   ('online_classes', 'education_training', 'learning', 'Learning', 4102, 2, 'Online Classes', 'open'),
   ('exam_preparation', 'education_training', 'learning', 'Learning', 4103, 3, 'Exam Preparation', 'open'),
@@ -11028,14 +11028,14 @@ update public.need_capabilities as nc set category_slug = v.category_slug, ui_gr
   ('seeds_inputs', 'agriculture_agribusiness', 'inputs_livestock', 'Inputs & Livestock', 12201, 1, 'Seeds & Inputs', 'open'),
   ('livestock_sourcing', 'agriculture_agribusiness', 'inputs_livestock', 'Inputs & Livestock', 12202, 2, 'Livestock Sourcing', 'open'),
   ('produce_buyers', 'agriculture_agribusiness', 'market', 'Market', 12301, 1, 'Produce Buyers', 'open'),
-  ('bulk_procurement', 'specialized_products', 'sourcing', 'Sourcing', 13101, 1, 'Bulk Procurement', 'open'),
-  ('equipment_sourcing', 'specialized_products', 'sourcing', 'Sourcing', 13102, 2, 'Equipment Sourcing', 'open'),
-  ('imported_products', 'specialized_products', 'sourcing', 'Sourcing', 13103, 3, 'Imported Products', 'open'),
-  ('hard_to_find_products', 'specialized_products', 'sourcing', 'Sourcing', 13104, 4, 'Hard-to-Find Products', 'open'),
-  ('electronics_procurement', 'specialized_products', 'parts_supplies', 'Parts & Supplies', 13201, 1, 'Electronics Procurement', 'open'),
-  ('industrial_parts', 'specialized_products', 'parts_supplies', 'Parts & Supplies', 13202, 2, 'Industrial Parts', 'open'),
-  ('spare_parts', 'specialized_products', 'parts_supplies', 'Parts & Supplies', 13203, 3, 'Spare Parts', 'open'),
-  ('medical_lab_supplies', 'specialized_products', 'parts_supplies', 'Parts & Supplies', 13204, 4, 'Medical & Lab Supplies', 'open'),
+  ('bulk_procurement', 'procurement_sourcing', 'sourcing', 'Sourcing', 13101, 1, 'Bulk Procurement', 'open'),
+  ('equipment_sourcing', 'procurement_sourcing', 'sourcing', 'Sourcing', 13102, 2, 'Equipment Sourcing', 'open'),
+  ('imported_products', 'procurement_sourcing', 'sourcing', 'Sourcing', 13103, 3, 'Imported Products', 'open'),
+  ('hard_to_find_products', 'procurement_sourcing', 'sourcing', 'Sourcing', 13104, 4, 'Hard-to-Find Products', 'open'),
+  ('electronics_procurement', 'procurement_sourcing', 'parts_supplies', 'Parts & Supplies', 13201, 1, 'Electronics Procurement', 'open'),
+  ('industrial_parts', 'procurement_sourcing', 'parts_supplies', 'Parts & Supplies', 13202, 2, 'Industrial Parts', 'open'),
+  ('spare_parts', 'procurement_sourcing', 'parts_supplies', 'Parts & Supplies', 13203, 3, 'Spare Parts', 'open'),
+  ('medical_lab_supplies', 'procurement_sourcing', 'parts_supplies', 'Parts & Supplies', 13204, 4, 'Medical & Lab Supplies', 'open'),
   ('flight_tickets', 'travel_international', 'bookings', 'Bookings', 14101, 1, 'Flight Tickets & Bookings', 'open'),
   ('accommodation', 'travel_international', 'bookings', 'Bookings', 14102, 2, 'Accommodation', 'open'),
   ('airport_transfers', 'travel_international', 'bookings', 'Bookings', 14103, 3, 'Airport Transfers', 'open'),
@@ -11221,8 +11221,8 @@ where nc.slug in (
   );
 
 -- Enable work-role rows because the guide has no category rollout gates.
-update public.need_capabilities set is_active = true where capability_type = 'work' and category_slug in ('technology_digital', 'marketing_promotion', 'professional_services', 'education_training', 'events_production', 'photo_video_music_talent', 'beauty_fashion_styling', 'construction_building', 'energy_utilities', 'transport_logistics', 'machinery_equipment', 'agriculture_agribusiness', 'specialized_products', 'travel_international', 'domestic_household', 'health_medical', 'traditional_cultural', 'financial_services', 'business_investment');
-update public.capability_roles set is_active = true where category_slug in ('technology_digital', 'marketing_promotion', 'professional_services', 'education_training', 'events_production', 'photo_video_music_talent', 'beauty_fashion_styling', 'construction_building', 'energy_utilities', 'transport_logistics', 'machinery_equipment', 'agriculture_agribusiness', 'specialized_products', 'travel_international', 'domestic_household', 'health_medical', 'traditional_cultural', 'financial_services', 'business_investment');
+update public.need_capabilities set is_active = true where capability_type = 'work' and category_slug in ('technology_digital', 'marketing_promotion', 'business_professional_services', 'education_training', 'events_production', 'photo_video_music_talent', 'beauty_fashion_styling', 'construction_building', 'energy_utilities', 'transport_logistics', 'machinery_equipment', 'agriculture_agribusiness', 'procurement_sourcing', 'travel_international', 'domestic_household', 'health_medical', 'traditional_cultural', 'financial_services', 'business_investment');
+update public.capability_roles set is_active = true where category_slug in ('technology_digital', 'marketing_promotion', 'business_professional_services', 'education_training', 'events_production', 'photo_video_music_talent', 'beauty_fashion_styling', 'construction_building', 'energy_utilities', 'transport_logistics', 'machinery_equipment', 'agriculture_agribusiness', 'procurement_sourcing', 'travel_international', 'domestic_household', 'health_medical', 'traditional_cultural', 'financial_services', 'business_investment');
 update public.need_capabilities set category_slug = 'financial_services', ui_group_slug = 'financial_services', is_active = true where slug in ('work_angel_investor', 'work_business_mentor');
 update public.capability_roles set category_slug = 'financial_services', is_active = true where slug in ('work_angel_investor', 'work_business_mentor');
 
@@ -11283,27 +11283,27 @@ set name = labels.name
 from (values
   ('technology_digital', 'Technology & Digital'),
   ('marketing_promotion', 'Marketing & Promotion'),
-  ('professional_services', 'Business & Professional Services'),
+  ('business_professional_services', 'Business & Professional Services'),
   ('education_training', 'Education & Training'),
   ('events_production', 'Events & Celebrations'),
   ('events_celebrations', 'Events & Celebrations'),
   ('weddings_celebrations', 'Events & Celebrations'),
   ('photo_video_music_talent', 'Photo, Video, Music & Talent'),
-  ('photo_video_talent', 'Photo, Video & Talent'),
+  ('photo_video_talent', 'Photo, Video, Music & Talent'),
   ('music_video', 'Music & Video'),
-  ('beauty_fashion_styling', 'Beauty, Fashion, Styling & Wellness'),
+  ('beauty_fashion_styling', 'Beauty, Fashion & Styling'),
   ('construction_building', 'Construction & Building'),
   ('energy_utilities', 'Energy & Utilities'),
   ('transport_logistics', 'Transport & Logistics'),
   ('machinery_equipment', 'Machinery & Equipment'),
   ('agriculture_agribusiness', 'Agriculture & Agribusiness'),
-  ('specialized_products', 'Specialized Products & Procurement'),
+  ('procurement_sourcing', 'Procurement & Sourcing'),
   ('travel_international', 'Travel & International'),
   ('domestic_household', 'Domestic & Household'),
   ('health_medical', 'Health & Medical'),
   ('business_investment', 'Business & Investment'),
   ('financial_services', 'Finance & Investments'),
-  ('traditional_cultural', 'Traditional & Cultural Services')
+  ('traditional_cultural', 'Traditional & Cultural')
 ) as labels(slug, name)
 where categories.slug = labels.slug;
 
@@ -13888,7 +13888,7 @@ SET service_group_name = CASE service_group_slug
   WHEN 'other' THEN 'Other'
   WHEN 'work_roles' THEN 'Work Roles'
 END
-WHERE category_slug = 'professional_services'
+WHERE category_slug = 'business_professional_services'
   AND service_group_slug IN (
     'finance_legal', 'advisory', 'design_engineering', 'other', 'work_roles'
   );
@@ -13900,10 +13900,10 @@ INSERT INTO public.need_capabilities
   (slug, category_slug, name, is_active, ui_group_slug, sort_order,
    service_group_slug, service_group_name, service_sort_order, capability_type)
 VALUES
-  ('investigative_services', 'professional_services', 'Investigative Services',
+  ('investigative_services', 'business_professional_services', 'Investigative Services',
    true, 'business_professional_services', 420, 'investigative_services',
    'Investigative Services', 10, 'service'),
-  ('work_investigator', 'professional_services', 'Investigator', true,
+  ('work_investigator', 'business_professional_services', 'Investigator', true,
    'business_professional_services', 90, 'work_roles', 'Work Roles', 90, 'work')
 ON CONFLICT (slug) DO UPDATE SET
   category_slug = excluded.category_slug,
@@ -13919,7 +13919,7 @@ ON CONFLICT (slug) DO UPDATE SET
 INSERT INTO public.capability_roles
   (slug, category_slug, capability_slug, name, kind_question, is_active)
 VALUES
-  ('investigator', 'professional_services', 'work_investigator', 'Investigator',
+  ('investigator', 'business_professional_services', 'work_investigator', 'Investigator',
    'What investigations do you handle?', true)
 ON CONFLICT (slug) DO UPDATE SET
   category_slug = excluded.category_slug,
