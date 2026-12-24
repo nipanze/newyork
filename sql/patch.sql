@@ -14112,3 +14112,8186 @@ set is_active = false
 where slug in ('events_celebrations', 'music_video', 'weddings_celebrations');
 
 NOTIFY pgrst, 'reload schema';
+
+
+-- ============================================================================
+-- Additional standalone SQL scripts consolidated on 2026-12-17.
+-- ============================================================================
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: 20261210000000_provider_plan_public_name.sql
+-- ============================================================================
+
+-- Keep the legacy subscription enum and setting keys unchanged while removing
+-- "Lender" from existing Provider-plan error messages and admin descriptions.
+BEGIN;
+
+DO $$
+DECLARE
+    v_function RECORD;
+BEGIN
+    FOR v_function IN
+        SELECT pg_get_functiondef(p.oid) AS definition
+        FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'public'
+          AND p.proname IN ('trg_fn_validate_offer', 'trg_fn_validate_forex_offer')
+          AND p.prosrc LIKE '%A Lender or Pro subscription is required%'
+    LOOP
+        EXECUTE replace(
+            v_function.definition,
+            'A Lender or Pro subscription is required',
+            'A Provider or Pro subscription is required'
+        );
+    END LOOP;
+END;
+$$;
+
+DO $$
+DECLARE
+    v_function RECORD;
+BEGIN
+    FOR v_function IN
+        SELECT pg_get_functiondef(p.oid) AS definition
+        FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'public'
+          AND p.proname = 'admin_update_need_category_control'
+          AND p.prosrc LIKE '%Allowed plans must contain only free, lender, and pro.%'
+    LOOP
+        EXECUTE replace(
+            v_function.definition,
+            'Allowed plans must contain only free, lender, and pro.',
+            'Allowed plans must contain only Free, Provider, and Pro.'
+        );
+    END LOOP;
+END;
+$$;
+
+UPDATE public.system_settings
+SET description = CASE setting_key
+    WHEN 'max_active_requests_lender'
+        THEN 'Maximum active requests across Loans and Needs for Provider subscribers (legacy lender setting key)'
+    WHEN 'max_active_needs_lender'
+        THEN 'Max active Needs for Provider plan (legacy lender setting key)'
+    WHEN 'max_active_responses_lender'
+        THEN 'Maximum active Needs responses for Provider subscribers (legacy lender setting key)'
+    WHEN 'loan_products_max_active_lender'
+        THEN 'Maximum active loan products for Provider plan (legacy lender setting key)'
+    WHEN 'loan_products_max_featured_lender'
+        THEN 'Maximum featured loan products for Provider plan (legacy lender setting key)'
+END
+WHERE setting_key IN (
+    'max_active_requests_lender',
+    'max_active_needs_lender',
+    'max_active_responses_lender',
+    'loan_products_max_active_lender',
+    'loan_products_max_featured_lender'
+);
+
+COMMIT;
+
+-- END MERGED FILE: 20261210000000_provider_plan_public_name.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: 20261212015934_provider_activation_subscription_gating.sql
+-- ============================================================================
+
+-- Production provider capability activation and subscription-aware offer gating.
+-- Apply once after the existing provider, verification, and subscription patches.
+
+begin;
+
+alter table public.provider_capabilities
+  add column if not exists activation_status text not null default 'inactive',
+  add column if not exists activated_at timestamptz,
+  add column if not exists deactivated_at timestamptz,
+  add column if not exists deactivation_reason text,
+  add column if not exists suspended_at timestamptz,
+  add column if not exists suspended_by uuid references auth.users(id),
+  add column if not exists activation_updated_at timestamptz not null default now();
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'provider_capabilities_activation_status_check'
+      and conrelid = 'public.provider_capabilities'::regclass
+  ) then
+    alter table public.provider_capabilities
+      add constraint provider_capabilities_activation_status_check
+      check (activation_status in (
+        'draft','verification_required','pending_verification','verified',
+        'subscription_required','ready','active','suspended','inactive','expired'
+      ));
+  end if;
+end $$;
+
+create table if not exists public.provider_activation_history (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  provider_capability_id uuid not null references public.provider_capabilities(id) on delete cascade,
+  action text not null check (action in ('activated','deactivated','suspended','restored','expired','renewed')),
+  reason text,
+  performed_by uuid references auth.users(id),
+  created_at timestamptz not null default now()
+);
+
+alter table public.provider_activation_history enable row level security;
+drop policy if exists provider_activation_history_owner_select on public.provider_activation_history;
+create policy provider_activation_history_owner_select
+  on public.provider_activation_history for select to authenticated
+  using (user_id = auth.uid() or private.is_admin());
+
+create or replace function private.active_provider_plan(p_user_id uuid)
+returns text language sql stable security definer
+set search_path = public, pg_temp
+as $$
+  select coalesce((
+    select s.plan::text
+    from public.subscriptions s
+    where s.user_id = p_user_id
+      and s.status = 'active'
+      and (s.expires_at is null or s.expires_at > now())
+    order by s.created_at desc
+    limit 1
+  ), 'free');
+$$;
+revoke all on function private.active_provider_plan(uuid) from public;
+grant execute on function private.active_provider_plan(uuid) to authenticated, anon;
+
+create or replace function private.provider_activation_missing(p_capability_id uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_pc public.provider_capabilities%rowtype;
+  v_category text;
+  v_policy text;
+  v_type text;
+  v_missing text[] := '{}';
+  v_plan text;
+begin
+  select pc.* into v_pc
+  from public.provider_capabilities pc
+  where pc.id = p_capability_id;
+  if not found then return jsonb_build_object('missing', jsonb_build_array('capability')); end if;
+
+  select nc.category_slug, nc.verification_policy
+    into v_category, v_policy
+  from public.need_capabilities nc
+  where nc.slug = v_pc.capability_slug;
+
+  select coalesce(v_pc.identity_type, pcp.provider_type, 'individual')
+    into v_type
+  from public.provider_category_profiles pcp
+  where pcp.user_id = v_pc.user_id and pcp.category_slug = v_category;
+
+  v_type := coalesce(v_type, v_pc.identity_type, 'individual');
+  v_plan := private.active_provider_plan(v_pc.user_id);
+
+  if v_pc.activation_status = 'suspended'
+    or coalesce(v_pc.metadata->>'is_suspended', 'false') = 'true'
+  then
+    return jsonb_build_object('missing', jsonb_build_array('suspended'), 'status', 'suspended');
+  end if;
+
+  if not exists (
+    select 1 from public.kyc_verifications k
+    where k.user_id = v_pc.user_id and k.status = 'approved'
+  ) then v_missing := array_append(v_missing, 'identity_verification'); end if;
+
+  if v_type = 'company' then
+    if not exists (
+      select 1 from public.provider_company_verification_submissions s
+      where s.user_id = v_pc.user_id and s.category_slug = v_category
+        and s.document_type = 'business_registration' and s.status = 'approved'
+    ) or not exists (
+      select 1 from public.provider_company_verification_submissions s
+      where s.user_id = v_pc.user_id and s.category_slug = v_category
+        and s.document_type = 'business_licence' and s.status = 'approved'
+    ) then v_missing := array_append(v_missing, 'company_verification'); end if;
+  end if;
+
+  if v_policy = 'required_proof'
+    and not private.provider_capability_is_eligible(v_pc.id)
+  then
+    v_missing := array_append(v_missing, 'capability_verification');
+  end if;
+
+  if v_type = 'company' then
+    if v_plan <> 'pro' then v_missing := array_append(v_missing, 'pro_subscription'); end if;
+  elsif v_plan not in ('lender', 'provider') then
+    v_missing := array_append(v_missing, 'provider_subscription');
+  end if;
+
+  if coalesce(v_pc.metadata->>'is_paused', 'false') = 'true'
+  then v_missing := array_append(v_missing, 'suspended'); end if;
+
+  return jsonb_build_object(
+    'status',
+      case
+        when cardinality(v_missing) = 0 then 'ready'
+        when 'suspended' = any(v_missing) then 'suspended'
+        when 'identity_verification' = any(v_missing)
+          or 'company_verification' = any(v_missing)
+          or 'capability_verification' = any(v_missing) then 'verification_required'
+        else 'subscription_required'
+      end,
+    'missing', to_jsonb(v_missing),
+    'provider_type', v_type,
+    'active_plan', v_plan
+  );
+end;
+$$;
+revoke all on function private.provider_activation_missing(uuid) from public;
+grant execute on function private.provider_activation_missing(uuid) to authenticated, anon;
+
+create or replace function public.get_provider_activation_status(p_capability_id uuid)
+returns jsonb language sql stable security definer
+set search_path = public, private, pg_temp
+as $$
+  select private.provider_activation_missing(p_capability_id)
+  where exists (
+    select 1 from public.provider_capabilities pc
+    where pc.id = p_capability_id and pc.user_id = auth.uid()
+  );
+$$;
+revoke all on function public.get_provider_activation_status(uuid) from public, anon;
+grant execute on function public.get_provider_activation_status(uuid) to authenticated;
+
+create or replace function public.activate_provider_capability(p_capability_id uuid)
+returns jsonb language plpgsql security definer
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_status jsonb;
+  v_missing jsonb;
+  v_user uuid := auth.uid();
+begin
+  if v_user is null then raise exception 'Not authenticated' using errcode = '42501'; end if;
+  if not exists (
+    select 1 from public.provider_capabilities pc
+    where pc.id = p_capability_id and pc.user_id = v_user
+  ) then raise exception 'Capability not found' using errcode = 'P0002'; end if;
+  if exists (
+    select 1 from public.provider_capabilities pc
+    where pc.id = p_capability_id
+      and (pc.activation_status = 'suspended'
+        or coalesce(pc.metadata->>'is_suspended', 'false') = 'true')
+  ) then raise exception 'Administrator suspension prevents activation' using errcode = 'P0215'; end if;
+
+  v_status := private.provider_activation_missing(p_capability_id);
+  v_missing := v_status->'missing';
+  if jsonb_array_length(v_missing) > 0 then
+    raise exception 'Provider activation requirements are missing: %', v_missing::text
+      using errcode = 'P0215';
+  end if;
+
+  update public.provider_capabilities pc
+  set is_active = true,
+      activation_status = 'active',
+      activated_at = now(),
+      deactivated_at = null,
+      deactivation_reason = null,
+      activation_updated_at = now()
+  where pc.id = p_capability_id and pc.user_id = v_user;
+
+  insert into public.provider_activation_history(
+    user_id, provider_capability_id, action, reason, performed_by
+  ) values (v_user, p_capability_id, 'activated', 'requirements_satisfied', v_user);
+
+  return jsonb_build_object('status', 'active');
+end;
+$$;
+revoke all on function public.activate_provider_capability(uuid) from public, anon;
+grant execute on function public.activate_provider_capability(uuid) to authenticated;
+
+create or replace function public.admin_set_provider_capability_suspension(
+  p_capability_id uuid,
+  p_suspended boolean,
+  p_reason text default null
+) returns jsonb language plpgsql security definer
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_user uuid;
+begin
+  if not private.is_admin() then
+    raise exception 'Administrator privileges required' using errcode = '42501';
+  end if;
+  select pc.user_id into v_user
+  from public.provider_capabilities pc
+  where pc.id = p_capability_id;
+  if v_user is null then raise exception 'Capability not found' using errcode = 'P0002'; end if;
+
+  update public.provider_capabilities pc
+  set is_active = case when p_suspended then false else pc.is_active end,
+      activation_status = case when p_suspended then 'suspended' else 'inactive' end,
+      suspended_at = case when p_suspended then now() else null end,
+      suspended_by = case when p_suspended then auth.uid() else null end,
+      deactivated_at = case when p_suspended then now() else pc.deactivated_at end,
+      deactivation_reason = case when p_suspended then coalesce(p_reason, 'administrator_suspension') else pc.deactivation_reason end,
+      activation_updated_at = now()
+  where pc.id = p_capability_id;
+
+  insert into public.provider_activation_history(
+    user_id, provider_capability_id, action, reason, performed_by
+  ) values (
+    v_user, p_capability_id,
+    case when p_suspended then 'suspended' else 'restored' end,
+    p_reason, auth.uid()
+  );
+  return jsonb_build_object(
+    'status', case when p_suspended then 'suspended' else 'inactive' end
+  );
+end;
+$$;
+revoke all on function public.admin_set_provider_capability_suspension(uuid, boolean, text) from public, anon;
+grant execute on function public.admin_set_provider_capability_suspension(uuid, boolean, text) to authenticated;
+
+-- Owners may change evidence metadata, but never activation approval fields.
+create or replace function private.guard_provider_activation_fields()
+returns trigger language plpgsql security definer
+set search_path = public, private, pg_temp
+as $$
+begin
+  if not private.is_admin()
+    and (
+      new.is_active is distinct from old.is_active
+      or new.activation_status is distinct from old.activation_status
+      or new.activated_at is distinct from old.activated_at
+      or new.deactivated_at is distinct from old.deactivated_at
+      or new.deactivation_reason is distinct from old.deactivation_reason
+      or new.suspended_at is distinct from old.suspended_at
+      or new.suspended_by is distinct from old.suspended_by
+    )
+  then
+    raise exception 'Activation and suspension fields are administrator/server controlled'
+      using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists trg_guard_provider_activation_fields on public.provider_capabilities;
+create trigger trg_guard_provider_activation_fields
+  before update on public.provider_capabilities
+  for each row execute function private.guard_provider_activation_fields();
+
+create or replace function private.enforce_subscription_activation_lifecycle()
+returns trigger language plpgsql security definer
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_user uuid;
+  v_reason text;
+begin
+  v_user := case
+    when tg_op = 'DELETE' then old.user_id
+    else coalesce(new.user_id, old.user_id)
+  end;
+  if v_user is null then
+    if tg_op = 'DELETE' then return old; else return new; end if;
+  end if;
+
+  if tg_op = 'DELETE'
+    or not (coalesce(new.status::text, '') = 'active'
+      and (new.expires_at is null or new.expires_at > now()))
+  then
+    v_reason := 'subscription_expired';
+  else
+    v_reason := null;
+  end if;
+
+  if v_reason is not null then
+    update public.provider_capabilities pc
+    set is_active = false,
+        activation_status = 'expired',
+        deactivated_at = now(),
+        deactivation_reason = v_reason,
+        activation_updated_at = now()
+    where pc.user_id = v_user
+      and pc.activation_status <> 'suspended';
+
+    insert into public.provider_activation_history(
+      user_id, provider_capability_id, action, reason, performed_by
+    )
+    select v_user, pc.id, 'expired', v_reason, null
+    from public.provider_capabilities pc
+    where pc.user_id = v_user
+      and pc.activation_status = 'expired';
+  end if;
+  if tg_op = 'DELETE' then return old; else return new; end if;
+end;
+$$;
+drop trigger if exists trg_subscription_activation_lifecycle on public.subscriptions;
+create trigger trg_subscription_activation_lifecycle
+  after insert or update or delete on public.subscriptions
+  for each row execute function private.enforce_subscription_activation_lifecycle();
+
+create or replace function private.validate_active_provider_need_offer()
+returns trigger language plpgsql security definer
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_need public.needs_requests%rowtype;
+  v_status jsonb;
+  v_missing jsonb;
+  v_capability_id uuid;
+begin
+  select * into v_need
+  from public.needs_requests
+  where request_id = new.need_id;
+  if not found then raise exception 'Need request not found' using errcode = 'P0201'; end if;
+  if v_need.status <> 'active'
+    or (v_need.expires_at is not null and v_need.expires_at <= now())
+  then raise exception 'Cannot offer on inactive or expired need request' using errcode = 'P0202'; end if;
+  if v_need.requester_id = new.offer_maker_id
+  then raise exception 'Cannot make an offer on your own need request' using errcode = 'P0205'; end if;
+
+  if exists (
+    select 1 from public.user_blocks ub
+    where ((ub.blocker_id = new.offer_maker_id and ub.blocked_id = v_need.requester_id)
+       or (ub.blocker_id = v_need.requester_id and ub.blocked_id = new.offer_maker_id))
+  ) then raise exception 'Blocked users cannot make offers' using errcode = 'P0207'; end if;
+
+  if not exists (
+    select 1 from public.kyc_verifications k
+    where k.user_id = new.offer_maker_id and k.status = 'approved'
+  ) then raise exception 'Approved central identity verification is required' using errcode = 'P0208'; end if;
+
+  if not exists (
+    select 1
+    from public.provider_capabilities pc
+    join public.need_capabilities nc on nc.slug = pc.capability_slug
+    where pc.user_id = new.offer_maker_id
+      and pc.is_active = true
+      and pc.activation_status = 'active'
+      and coalesce(pc.metadata->>'is_paused', 'false') <> 'true'
+      and pc.activation_status <> 'suspended'
+      and (
+        (v_need.capability_slug is not null and pc.capability_slug = v_need.capability_slug)
+        or (v_need.capability_slug is null and nc.category_slug = v_need.category_slug)
+      )
+  ) then raise exception 'An activated matching provider capability is required' using errcode = 'P0215'; end if;
+
+  select pc.id into v_capability_id
+  from public.provider_capabilities pc
+  join public.need_capabilities nc on nc.slug = pc.capability_slug
+  where pc.user_id = new.offer_maker_id
+    and pc.is_active = true
+    and pc.activation_status = 'active'
+    and coalesce(pc.metadata->>'is_paused', 'false') <> 'true'
+    and (
+      (v_need.capability_slug is not null and pc.capability_slug = v_need.capability_slug)
+      or (v_need.capability_slug is null and nc.category_slug = v_need.category_slug)
+    )
+  order by pc.created_at desc
+  limit 1;
+
+  v_status := private.provider_activation_missing(v_capability_id);
+  v_missing := v_status->'missing';
+  if jsonb_array_length(v_missing) > 0 then
+    raise exception 'Provider offer eligibility expired: %', v_missing::text
+      using errcode = 'P0215';
+  end if;
+
+  new.terms_locked_at := now();
+  return new;
+end;
+$$;
+drop trigger if exists trg_validate_active_provider_need_offer on public.need_offers;
+create trigger trg_validate_active_provider_need_offer
+  before insert on public.need_offers
+  for each row execute function private.validate_active_provider_need_offer();
+
+-- Category/offer-interest distinction is enforced by the request lifecycle:
+-- only needs_requests.status='active' and not expired can reach this trigger.
+notify pgrst, 'reload schema';
+commit;
+
+-- END MERGED FILE: 20261212015934_provider_activation_subscription_gating.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: 20261212090000_provider_activation_points.sql
+-- ============================================================================
+
+-- Configurable point budgets for provider capability activation.
+-- Apply after 20261212015934_provider_activation_subscription_gating.sql.
+begin;
+
+create table if not exists public.provider_activation_policy (
+  singleton boolean primary key default true check (singleton),
+  individual_allowance integer not null default 5 check (individual_allowance >= 0),
+  company_allowance integer not null default 12 check (company_allowance >= 0),
+  tier_costs jsonb not null default '{"A":1,"B":2,"C":3}'::jsonb,
+  individual_plan text not null default 'lender',
+  company_plan text not null default 'pro',
+  updated_at timestamptz not null default now(),
+  updated_by uuid references auth.users(id),
+  constraint provider_activation_policy_tier_costs_object check (jsonb_typeof(tier_costs) = 'object')
+);
+insert into public.provider_activation_policy(singleton) values (true)
+on conflict (singleton) do nothing;
+alter table public.provider_activation_policy enable row level security;
+drop policy if exists provider_activation_policy_admin_read on public.provider_activation_policy;
+create policy provider_activation_policy_admin_read on public.provider_activation_policy
+  for select to authenticated using (private.is_admin());
+drop policy if exists provider_activation_policy_admin_write on public.provider_activation_policy;
+create policy provider_activation_policy_admin_write on public.provider_activation_policy
+  for all to authenticated using (private.is_admin()) with check (private.is_admin());
+revoke all on public.provider_activation_policy from anon, authenticated;
+grant select, insert, update, delete on public.provider_activation_policy to authenticated;
+
+create table if not exists public.provider_activation_restrictions (
+  category_slug text primary key references public.need_categories(slug) on delete cascade,
+  restricted boolean not null default false,
+  reason text,
+  updated_at timestamptz not null default now(),
+  updated_by uuid references auth.users(id)
+);
+alter table public.provider_activation_restrictions enable row level security;
+drop policy if exists provider_activation_restrictions_admin_read on public.provider_activation_restrictions;
+create policy provider_activation_restrictions_admin_read on public.provider_activation_restrictions
+  for select to authenticated using (private.is_admin());
+drop policy if exists provider_activation_restrictions_admin_write on public.provider_activation_restrictions;
+create policy provider_activation_restrictions_admin_write on public.provider_activation_restrictions
+  for all to authenticated using (private.is_admin()) with check (private.is_admin());
+revoke all on public.provider_activation_restrictions from anon, authenticated;
+grant select, insert, update, delete on public.provider_activation_restrictions to authenticated;
+
+create or replace function public.get_provider_activation_policy()
+returns jsonb language sql stable security definer
+set search_path = public, pg_temp
+as $$
+  select jsonb_build_object(
+    'individual_allowance', p.individual_allowance,
+    'company_allowance', p.company_allowance,
+    'tier_costs', p.tier_costs,
+    'individual_plan', p.individual_plan,
+    'company_plan', p.company_plan
+  ) from public.provider_activation_policy p where p.singleton;
+$$;
+revoke all on function public.get_provider_activation_policy() from public, anon;
+grant execute on function public.get_provider_activation_policy() to authenticated;
+
+-- Keep offer-time subscription requirements aligned with editable policy plans.
+create or replace function private.provider_activation_missing(p_capability_id uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_pc public.provider_capabilities%rowtype;
+  v_category text;
+  v_policy_name text;
+  v_identity text;
+  v_plan text;
+  v_cfg public.provider_activation_policy%rowtype;
+  v_missing text[] := '{}';
+  v_allowance integer;
+  v_active_points integer;
+begin
+  select * into v_pc from public.provider_capabilities where id=p_capability_id;
+  if not found then return jsonb_build_object('status','missing','missing',jsonb_build_array('capability')); end if;
+  select n.category_slug,nc.verification_policy into v_category,v_policy_name
+    from public.need_capabilities n join public.need_categories nc on nc.slug=n.category_slug
+    where n.slug=v_pc.capability_slug;
+  select coalesce(v_pc.identity_type,cp.provider_type,'individual') into v_identity
+    from public.provider_category_profiles cp where cp.user_id=v_pc.user_id and cp.category_slug=v_category;
+  v_identity:=coalesce(v_identity,v_pc.identity_type,'individual');
+  select * into v_cfg from public.provider_activation_policy where singleton;
+  v_plan:=private.active_provider_plan(v_pc.user_id);
+  v_allowance:=case when v_identity='company' then v_cfg.company_allowance else v_cfg.individual_allowance end;
+  select coalesce(sum(coalesce((v_cfg.tier_costs->>upper(coalesce(c.verification_tier,'B')))::integer,0)),0)
+    into v_active_points
+    from public.provider_capabilities pc
+      join public.need_capabilities n on n.slug=pc.capability_slug
+      join public.need_categories c on c.slug=n.category_slug
+    where pc.user_id=v_pc.user_id and pc.is_active and pc.activation_status='active'
+      and coalesce(pc.identity_type,(select cp.provider_type from public.provider_category_profiles cp
+        where cp.user_id=pc.user_id and cp.category_slug=n.category_slug limit 1),'individual')=v_identity;
+  if v_pc.activation_status='suspended' or coalesce(v_pc.metadata->>'is_suspended','false')='true'
+  then return jsonb_build_object('status','suspended','missing',jsonb_build_array('suspended')); end if;
+  if not exists(select 1 from public.kyc_verifications k where k.user_id=v_pc.user_id and k.status='approved')
+  then v_missing:=array_append(v_missing,'identity_verification'); end if;
+  if v_identity='company' and (
+    not exists(select 1 from public.provider_company_verification_submissions s where s.user_id=v_pc.user_id and s.category_slug=v_category and s.document_type='business_registration' and s.status='approved')
+    or not exists(select 1 from public.provider_company_verification_submissions s where s.user_id=v_pc.user_id and s.category_slug=v_category and s.document_type='business_licence' and s.status='approved')
+  ) then v_missing:=array_append(v_missing,'company_verification'); end if;
+  if v_policy_name='required_proof' and not private.provider_capability_is_eligible(v_pc.id)
+  then v_missing:=array_append(v_missing,'capability_verification'); end if;
+  if (v_identity='company' and v_plan<>v_cfg.company_plan)
+    or (v_identity<>'company' and v_plan<>v_cfg.individual_plan)
+  then v_missing:=array_append(v_missing,case when v_identity='company' then 'pro_subscription' else 'provider_subscription' end); end if;
+  if v_active_points>v_allowance then v_missing:=array_append(v_missing,'activation_allowance_exceeded'); end if;
+  if exists(select 1 from public.provider_activation_restrictions r where r.category_slug=v_category and r.restricted)
+  then v_missing:=array_append(v_missing,'category_restricted'); end if;
+  if coalesce(v_pc.metadata->>'is_paused','false')='true' then v_missing:=array_append(v_missing,'suspended'); end if;
+  return jsonb_build_object('status',case
+    when cardinality(v_missing)=0 then 'ready'
+    when 'suspended'=any(v_missing) then 'suspended'
+    when 'identity_verification'=any(v_missing) or 'company_verification'=any(v_missing) or 'capability_verification'=any(v_missing) then 'verification_required'
+    else 'subscription_required' end,
+    'missing',to_jsonb(v_missing),'provider_type',v_identity,'active_plan',v_plan,
+    'required_plan',case when v_identity='company' then v_cfg.company_plan else v_cfg.individual_plan end);
+end;
+$$;
+revoke all on function private.provider_activation_missing(uuid) from public;
+grant execute on function private.provider_activation_missing(uuid) to authenticated, anon;
+
+create or replace function public.activate_provider_capability(p_capability_id uuid)
+returns jsonb language plpgsql security definer
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_user uuid := auth.uid();
+  v_pc public.provider_capabilities%rowtype;
+  v_category text;
+  v_tier text;
+  v_identity text;
+  v_cost integer;
+  v_allowance integer;
+  v_used integer;
+  v_plan text;
+  v_policy public.provider_activation_policy%rowtype;
+  v_status jsonb;
+begin
+  if v_user is null then raise exception 'Not authenticated' using errcode = '42501'; end if;
+  perform pg_advisory_xact_lock(hashtextextended(v_user::text, 846201));
+  select * into v_pc from public.provider_capabilities
+  where id = p_capability_id and user_id = v_user for update;
+  if not found then raise exception 'Capability not found' using errcode = 'P0002'; end if;
+  if v_pc.activation_status = 'suspended'
+     or coalesce(v_pc.metadata->>'is_suspended', 'false') = 'true' then
+    raise exception 'Administrator suspension prevents activation' using errcode = 'P0215';
+  end if;
+
+  select nc.category_slug, upper(coalesce(nc.verification_tier, 'B'))
+    into v_category, v_tier
+  from public.need_capabilities nc where nc.slug = v_pc.capability_slug;
+  if v_category is null then raise exception 'Capability category is unavailable'; end if;
+  if exists (select 1 from public.provider_activation_restrictions r
+             where r.category_slug = v_category and r.restricted) then
+    raise exception 'Activation is restricted for this category' using errcode = 'P0215';
+  end if;
+
+  select coalesce(v_pc.identity_type, pcp.provider_type, 'individual') into v_identity
+  from public.provider_category_profiles pcp
+  where pcp.user_id = v_user and pcp.category_slug = v_category;
+  v_identity := coalesce(v_identity, v_pc.identity_type, 'individual');
+  select * into v_policy from public.provider_activation_policy where singleton;
+  v_cost := coalesce((v_policy.tier_costs->>v_tier)::integer, 0);
+  if v_cost <= 0 then raise exception 'No activation cost is configured for category tier %', v_tier; end if;
+  v_allowance := case when v_identity = 'company' then v_policy.company_allowance else v_policy.individual_allowance end;
+  v_plan := private.active_provider_plan(v_user);
+
+  v_status := private.provider_activation_missing(p_capability_id);
+  if exists (select 1 from jsonb_array_elements_text(v_status->'missing') m(value)
+             where m.value not in ('provider_subscription', 'pro_subscription')) then
+    raise exception 'Provider activation requirements are missing: %', v_status->'missing'
+      using errcode = 'P0215';
+  end if;
+  if v_identity = 'company' and v_plan <> v_policy.company_plan then
+    raise exception 'An active Pro subscription is required for company activation' using errcode = 'P0215';
+  elsif v_identity <> 'company' and v_plan <> v_policy.individual_plan then
+    raise exception 'An active Provider subscription is required for individual activation' using errcode = 'P0215';
+  end if;
+
+  select coalesce(sum(coalesce((p.tier_costs->>upper(coalesce(nc.verification_tier, 'B')))::integer, 0)), 0)
+    into v_used
+  from public.provider_capabilities pc
+  join public.need_capabilities n on n.slug = pc.capability_slug
+  join public.need_categories nc on nc.slug = n.category_slug
+  where pc.user_id = v_user and pc.is_active and pc.activation_status = 'active'
+    and pc.id <> p_capability_id
+    and coalesce(pc.identity_type, (select cp.provider_type from public.provider_category_profiles cp
+       where cp.user_id = v_user and cp.category_slug = n.category_slug limit 1), 'individual') = v_identity;
+  if v_used + v_cost > v_allowance then
+    raise exception 'Activation allowance exceeded: % point(s) needed; % point(s) remain',
+      v_used + v_cost - v_allowance, greatest(v_allowance - v_used, 0)
+      using errcode = 'P0215', detail = jsonb_build_object(
+        'used_points', v_used, 'requested_points', v_cost,
+        'allowance', v_allowance, 'additional_points_needed', v_used + v_cost - v_allowance,
+        'required_plan', case when v_identity = 'company' then v_policy.company_plan else v_policy.individual_plan end
+      )::text;
+  end if;
+
+  update public.provider_capabilities set is_active = true, activation_status = 'active',
+    activated_at = now(), deactivated_at = null, deactivation_reason = null,
+    activation_updated_at = now() where id = p_capability_id;
+  insert into public.provider_activation_history(user_id, provider_capability_id, action, reason, performed_by)
+  values (v_user, p_capability_id, 'activated', 'requirements_and_points_satisfied', v_user);
+  return jsonb_build_object('status','active','used_points',v_used+v_cost,
+    'allowance',v_allowance,'remaining_points',v_allowance-v_used-v_cost,'activation_cost',v_cost);
+end;
+$$;
+revoke all on function public.activate_provider_capability(uuid) from public, anon;
+grant execute on function public.activate_provider_capability(uuid) to authenticated;
+
+create or replace function public.get_provider_activation_status(p_capability_id uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_pc public.provider_capabilities%rowtype;
+  v_category text;
+  v_tier text;
+  v_identity text;
+  v_policy public.provider_activation_policy%rowtype;
+  v_used integer;
+  v_cost integer;
+  v_allowance integer;
+  v_base jsonb;
+  v_plan text;
+  v_missing jsonb;
+  v_points_needed integer;
+begin
+  select * into v_pc from public.provider_capabilities where id = p_capability_id and user_id = auth.uid();
+  if not found then return null; end if;
+  select n.category_slug, upper(coalesce(c.verification_tier,'B')) into v_category, v_tier
+  from public.need_capabilities n join public.need_categories c on c.slug=n.category_slug
+  where n.slug=v_pc.capability_slug;
+  select coalesce(v_pc.identity_type, cp.provider_type, 'individual') into v_identity
+  from public.provider_category_profiles cp where cp.user_id=v_pc.user_id and cp.category_slug=v_category;
+  v_identity := coalesce(v_identity, v_pc.identity_type, 'individual');
+  select * into v_policy from public.provider_activation_policy where singleton;
+  v_cost := coalesce((v_policy.tier_costs->>v_tier)::integer,0);
+  v_allowance := case when v_identity='company' then v_policy.company_allowance else v_policy.individual_allowance end;
+  v_plan := private.active_provider_plan(v_pc.user_id);
+  select coalesce(sum(coalesce((p.tier_costs->>upper(coalesce(c.verification_tier,'B')))::integer,0)),0)
+  into v_used from public.provider_capabilities pc
+    join public.need_capabilities n on n.slug=pc.capability_slug
+    join public.need_categories c on c.slug=n.category_slug
+    where pc.user_id=v_pc.user_id and pc.is_active and pc.activation_status='active'
+      and coalesce(pc.identity_type,(select cp.provider_type from public.provider_category_profiles cp
+        where cp.user_id=pc.user_id and cp.category_slug=n.category_slug limit 1),'individual')=v_identity;
+  v_base := private.provider_activation_missing(p_capability_id);
+  select coalesce(jsonb_agg(m.value), '[]'::jsonb) into v_missing
+    from jsonb_array_elements_text(v_base->'missing') m(value)
+    where m.value not in ('provider_subscription','pro_subscription');
+  if (v_identity='company' and v_plan <> v_policy.company_plan)
+     or (v_identity<>'company' and v_plan <> v_policy.individual_plan) then
+    v_missing := v_missing || jsonb_build_array(
+      case when v_identity='company' then 'pro_subscription' else 'provider_subscription' end);
+  end if;
+  v_points_needed := greatest(v_used+case when v_pc.activation_status='active' then 0 else v_cost end-v_allowance,0);
+  return v_base || jsonb_build_object('status',case
+      when v_missing ? 'identity_verification' or v_missing ? 'company_verification'
+        or v_missing ? 'capability_verification' then 'verification_required'
+      when v_missing ? 'provider_subscription' or v_missing ? 'pro_subscription' then 'subscription_required'
+      when exists(select 1 from public.provider_activation_restrictions r where r.category_slug=v_category and r.restricted) then 'restricted'
+      when v_points_needed>0 then 'activation_limit_reached'
+      else 'ready' end,
+    'missing',v_missing,'active_plan',v_plan,
+    'required_plan',case when v_identity='company' then v_policy.company_plan else v_policy.individual_plan end,
+    'category_tier',v_tier,'activation_cost',v_cost,
+    'used_points',v_used,'allowance',v_allowance,
+    'remaining_points',greatest(v_allowance-v_used,0),
+    'additional_points_needed',v_points_needed,
+    'restricted',exists(select 1 from public.provider_activation_restrictions r where r.category_slug=v_category and r.restricted));
+end;
+$$;
+revoke all on function public.get_provider_activation_status(uuid) from public, anon;
+grant execute on function public.get_provider_activation_status(uuid) to authenticated;
+
+notify pgrst, 'reload schema';
+commit;
+
+-- END MERGED FILE: 20261212090000_provider_activation_points.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: 20261212100000_secure_provider_offer_eligibility.sql
+-- ============================================================================
+
+-- Secure provider activation, offer eligibility, subscription lifecycle, and
+-- category identity switching. Apply after the two provider activation patches.
+begin;
+
+do $$
+begin
+  if to_regclass('public.provider_activation_policy') is null
+     or to_regclass('public.provider_capabilities') is null
+     or to_regclass('public.provider_category_profiles') is null
+     or to_regclass('public.need_offers') is null
+     or to_regclass('public.needs_requests') is null
+     or to_regclass('public.verification_requirements') is null
+     or to_regclass('public.provider_capability_evidence') is null
+     or to_regclass('public.provider_company_verification_submissions') is null
+     or to_regprocedure('private.switch_provider_identity_internal(text,text,jsonb)') is null then
+    raise exception 'Apply the provider activation, capability, verification, marketplace, and identity patches first.';
+  end if;
+  if to_regprocedure('private.provider_capability_is_eligible(uuid)') is null
+     or to_regprocedure('private.check_verification_requirement(uuid,text,text,text)') is null
+     or to_regprocedure('private.category_is_enabled_for_country(text,text)') is null
+     or to_regprocedure('private.category_plan_is_allowed(text,text)') is null
+     or to_regprocedure('private.provider_service_is_market_visible(text,uuid,uuid)') is null
+     or to_regprocedure('private.active_provider_plan(uuid)') is null then
+    raise exception 'Apply the centralized verification and category-market policy patches first.';
+  end if;
+  if not exists(select 1 from information_schema.columns where table_schema='public'
+      and table_name='needs_requests' and column_name='request_type')
+     or not exists(select 1 from information_schema.columns where table_schema='public'
+      and table_name='needs_requests' and column_name='admin_review_status')
+     or not exists(select 1 from information_schema.columns where table_schema='public'
+      and table_name='provider_capabilities' and column_name='activation_status')
+     or not exists(select 1 from information_schema.columns where table_schema='public'
+      and table_name='provider_capabilities' and column_name='identity_type')
+     or not exists(select 1 from information_schema.columns where table_schema='public'
+      and table_name='verification_requirements' and column_name='provider_type')
+     or not exists(select 1 from information_schema.columns where table_schema='public'
+      and table_name='verification_requirements' and column_name='required_evidence') then
+    raise exception 'Apply the unified request, activation, provider identity, and verification extensions first.';
+  end if;
+end $$;
+
+-- This helper is only used by trusted definer functions and triggers.
+revoke all on function private.active_provider_plan(uuid) from public,anon,authenticated;
+
+-- Entitlements are writable only through trusted administrator/service paths.
+drop policy if exists "subscriptions: own insert" on public.subscriptions;
+drop policy if exists "subscriptions: own update" on public.subscriptions;
+drop policy if exists "subscriptions: admin write" on public.subscriptions;
+create policy "subscriptions: admin write" on public.subscriptions
+  for all to authenticated using (private.is_admin()) with check (private.is_admin());
+grant select, insert, update, delete on public.subscriptions to authenticated;
+
+-- Never trust client-set KYC review outcomes or reviewer fields.
+create or replace function private.guard_kyc_review_fields()
+returns trigger language plpgsql security invoker
+set search_path = public, private, pg_temp
+as $$
+begin
+  if auth.uid() is not null and not private.is_admin() then
+    if tg_op = 'INSERT' then
+      new.status := 'pending';
+      new.id_verified := false;
+      new.selfie_verified := false;
+      new.verified_by := null;
+      new.rejection_reason := null;
+      new.verification_notes := null;
+      new.reviewed_at := null;
+      new.expires_at := null;
+    elsif new.status is distinct from old.status
+       or new.id_verified is distinct from old.id_verified
+       or new.selfie_verified is distinct from old.selfie_verified
+       or new.verified_by is distinct from old.verified_by
+       or new.rejection_reason is distinct from old.rejection_reason
+       or new.verification_notes is distinct from old.verification_notes
+       or new.reviewed_at is distinct from old.reviewed_at
+       or new.expires_at is distinct from old.expires_at then
+      raise exception 'KYC review fields are administrator controlled.' using errcode = '42501';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists trg_guard_kyc_review_fields on public.kyc_verifications;
+create trigger trg_guard_kyc_review_fields before insert or update on public.kyc_verifications
+  for each row execute function private.guard_kyc_review_fields();
+
+create or replace function private.guard_profile_security_fields()
+returns trigger language plpgsql security invoker
+set search_path=public,private,pg_temp as $$
+begin
+  if auth.uid() is not null and not private.is_admin()
+    and (new.is_admin is distinct from old.is_admin
+      or new.account_status is distinct from old.account_status
+      or new.phone_verified_at is distinct from old.phone_verified_at) then
+    raise exception 'Administrator, account, and phone verification fields are server controlled.' using errcode='42501';
+  end if;
+  return new;
+end $$;
+drop trigger if exists trg_guard_profile_security_fields on public.profiles;
+create trigger trg_guard_profile_security_fields before update on public.profiles
+  for each row execute function private.guard_profile_security_fields();
+
+-- Keep activation state and identity server-controlled. Security-invoker lets
+-- the trigger distinguish direct authenticated DML from trusted definer RPCs.
+create or replace function private.guard_provider_activation_fields()
+returns trigger language plpgsql security invoker
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_category text;
+  v_identity text;
+begin
+  if auth.uid() is not null and not private.is_admin() then
+    if tg_op = 'INSERT' then
+      select nc.category_slug into v_category from public.need_capabilities nc
+      where nc.slug = new.capability_slug;
+      select cp.provider_type into v_identity from public.provider_category_profiles cp
+      where cp.user_id = new.user_id and cp.category_slug = v_category;
+      if v_identity is null then
+        raise exception 'Choose a provider identity before registering this service.' using errcode = 'P0216';
+      end if;
+      new.identity_type := v_identity;
+      new.is_active := false;
+      new.activation_status := 'inactive';
+      new.activated_at := null;
+      new.deactivated_at := null;
+      new.deactivation_reason := null;
+      new.suspended_at := null;
+      new.suspended_by := null;
+      new.activation_updated_at := now();
+    elsif current_user not in ('postgres', 'service_role') and (
+      new.is_active is distinct from old.is_active
+      or new.activation_status is distinct from old.activation_status
+      or new.activated_at is distinct from old.activated_at
+      or new.deactivated_at is distinct from old.deactivated_at
+      or new.deactivation_reason is distinct from old.deactivation_reason
+      or new.suspended_at is distinct from old.suspended_at
+      or new.suspended_by is distinct from old.suspended_by
+      or new.activation_updated_at is distinct from old.activation_updated_at
+      or new.identity_type is distinct from old.identity_type
+      or new.metadata->'is_suspended' is distinct from old.metadata->'is_suspended'
+    ) then
+      raise exception 'Activation, suspension, and provider identity fields are server controlled.' using errcode = '42501';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists trg_guard_provider_activation_fields on public.provider_capabilities;
+create trigger trg_guard_provider_activation_fields before insert or update on public.provider_capabilities
+  for each row execute function private.guard_provider_activation_fields();
+
+-- Active plan and complete provider eligibility are resolved from database
+-- state only. Verification hierarchy includes activity, category, and exact
+-- capability requirements already configured by administrators.
+create or replace function private.provider_capability_evidence_is_approved(p_capability_id uuid)
+returns boolean language plpgsql stable security definer
+set search_path=public,private,pg_temp as $$
+declare v_slug text; v_policy text; v_type text:='both'; v_rule_type text:='both';
+  v_required boolean:=false; v_key text;
+begin
+  select pc.capability_slug,n.verification_policy,coalesce(cp.provider_type,pc.identity_type,'both')
+    into v_slug,v_policy,v_type
+  from public.provider_capabilities pc join public.need_capabilities n on n.slug=pc.capability_slug
+  left join public.provider_category_profiles cp on cp.user_id=pc.user_id and cp.category_slug=n.category_slug
+  where pc.id=p_capability_id;
+  if not found then return false; end if;
+  if v_policy<>'required_proof' then return true; end if;
+  if exists(select 1 from public.verification_requirements r where r.scope_type='capability'
+      and r.scope_id=v_slug and r.provider_type=v_type and r.is_active) then v_rule_type:=v_type; end if;
+  for v_key in
+    select distinct evidence_key from (
+      select unnest(coalesce(r.required_evidence,array[]::text[])) evidence_key
+        from public.verification_requirements r where r.scope_type='capability' and r.scope_id=v_slug
+          and r.provider_type=v_rule_type and r.is_active
+      union
+      select jsonb_array_elements_text(case when jsonb_typeof(r.evidence_requirements)='array'
+        then r.evidence_requirements else '[]'::jsonb end)
+        from public.verification_requirements r where r.scope_type='capability' and r.scope_id=v_slug
+          and r.provider_type=v_rule_type and r.is_active
+    ) reqs
+  loop
+    v_required:=true;
+    if not exists(select 1 from public.provider_capability_evidence e
+        where e.provider_capability_id=p_capability_id and e.requirement_key=v_key
+          and e.status='approved' and (e.expires_at is null or e.expires_at>now())) then return false; end if;
+  end loop;
+  return v_required and exists(select 1 from public.provider_capabilities pc
+    where pc.id=p_capability_id and pc.verification_level='provider_verified');
+end $$;
+revoke all on function private.provider_capability_evidence_is_approved(uuid) from public,anon,authenticated;
+
+-- Country overlays extend the existing hierarchical verification policy. They
+-- add market-specific requirements without replacing the global/category/
+-- capability rules or introducing a second provider-evidence system.
+create table if not exists public.verification_requirement_country_overrides (
+  id uuid primary key default gen_random_uuid(),
+  country_code text not null references public.countries(code) on delete cascade,
+  scope_type text not null check (scope_type in ('global','activity','category','capability')),
+  scope_id text not null,
+  provider_type text not null default 'both' check (provider_type in ('both','individual','company')),
+  identity_required boolean not null default false,
+  phone_required boolean not null default false,
+  provider_verification_required boolean not null default false,
+  evidence_requirements jsonb not null default '[]'::jsonb check (jsonb_typeof(evidence_requirements)='array'),
+  is_active boolean not null default true,
+  updated_at timestamptz not null default now(),
+  updated_by uuid references auth.users(id),
+  unique(country_code,scope_type,scope_id,provider_type)
+);
+alter table public.verification_requirement_country_overrides enable row level security;
+drop policy if exists verification_country_overrides_read on public.verification_requirement_country_overrides;
+create policy verification_country_overrides_read on public.verification_requirement_country_overrides
+  for select to authenticated using (true);
+drop policy if exists verification_country_overrides_admin_write on public.verification_requirement_country_overrides;
+create policy verification_country_overrides_admin_write on public.verification_requirement_country_overrides
+  for all to authenticated using (private.is_admin()) with check (private.is_admin());
+revoke all on public.verification_requirement_country_overrides from anon,authenticated;
+grant select,insert,update,delete on public.verification_requirement_country_overrides to authenticated;
+
+create or replace function private.check_country_verification_requirements(
+  p_user_id uuid,p_country_code text,p_category_slug text,p_capability_slug text,p_provider_type text
+) returns jsonb language plpgsql stable security definer
+set search_path=public,private,pg_temp as $$
+declare v_missing text[]:='{}'; v_row record; v_key text;
+begin
+  if p_user_id is null then return jsonb_build_object('allowed',false,'missing',jsonb_build_array('authentication')); end if;
+  for v_row in select * from public.verification_requirement_country_overrides r
+    where r.country_code=upper(p_country_code) and r.is_active
+      and r.provider_type in ('both',p_provider_type)
+      and ((r.scope_type='capability' and r.scope_id=p_capability_slug)
+        or (r.scope_type='category' and r.scope_id=p_category_slug)
+        or (r.scope_type='activity' and r.scope_id='need_offer')
+        or (r.scope_type='global' and r.scope_id='global'))
+  loop
+    if v_row.identity_required and not exists(select 1 from public.kyc_verifications k
+      where k.user_id=p_user_id and k.status='approved' and (k.expires_at is null or k.expires_at>now()))
+    then v_missing:=array_append(v_missing,'country_identity_verification:'||upper(p_country_code)); end if;
+    if v_row.phone_required and not exists(select 1 from public.profiles p
+      where p.id=p_user_id and p.phone_verified_at is not null)
+    then v_missing:=array_append(v_missing,'country_phone_verification:'||upper(p_country_code)); end if;
+    if v_row.provider_verification_required and not exists(select 1 from public.provider_capabilities pc
+      where pc.user_id=p_user_id and pc.capability_slug=p_capability_slug
+        and pc.verification_level='provider_verified'
+        and private.provider_capability_evidence_is_approved(pc.id))
+    then v_missing:=array_append(v_missing,'country_provider_verification:'||upper(p_country_code)); end if;
+    for v_key in select jsonb_array_elements_text(v_row.evidence_requirements) loop
+      if not exists(select 1 from public.provider_capabilities pc
+          join public.provider_capability_evidence e on e.provider_capability_id=pc.id
+          where pc.user_id=p_user_id and pc.capability_slug=p_capability_slug
+            and e.requirement_key=v_key and e.status='approved'
+            and (e.expires_at is null or e.expires_at>now())) then
+        v_missing:=array_append(v_missing,'country_evidence:'||upper(p_country_code)||':'||v_key);
+      end if;
+    end loop;
+  end loop;
+  return jsonb_build_object('allowed',cardinality(v_missing)=0,'missing',to_jsonb(v_missing));
+end $$;
+revoke all on function private.check_country_verification_requirements(uuid,text,text,text,text) from public,anon;
+revoke all on function private.check_country_verification_requirements(uuid,text,text,text,text) from authenticated;
+
+create or replace function private.provider_activation_missing(p_capability_id uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_pc public.provider_capabilities%rowtype;
+  v_category text;
+  v_verification_policy text;
+  v_identity text;
+  v_plan text;
+  v_cfg public.provider_activation_policy%rowtype;
+  v_missing text[] := '{}';
+  v_allowance integer;
+  v_active_points integer;
+  v_check jsonb;
+  v_country text;
+begin
+  select * into v_pc from public.provider_capabilities where id = p_capability_id;
+  if not found then return jsonb_build_object('status','missing','missing',jsonb_build_array('capability')); end if;
+  select n.category_slug, n.verification_policy into v_category, v_verification_policy
+  from public.need_capabilities n where n.slug = v_pc.capability_slug and n.is_active;
+  if v_category is null then return jsonb_build_object('status','missing','missing',jsonb_build_array('capability_unavailable')); end if;
+  select coalesce(v_pc.identity_type, cp.provider_type, 'individual') into v_identity
+  from public.provider_category_profiles cp
+  where cp.user_id = v_pc.user_id and cp.category_slug = v_category;
+  v_identity := coalesce(v_identity, v_pc.identity_type, 'individual');
+  select * into v_cfg from public.provider_activation_policy where singleton;
+  v_plan := private.active_provider_plan(v_pc.user_id);
+  v_allowance := case when v_identity = 'company' then v_cfg.company_allowance else v_cfg.individual_allowance end;
+
+  if v_pc.activation_status = 'suspended'
+     or coalesce(v_pc.metadata->>'is_suspended','false') = 'true'
+     or coalesce(v_pc.metadata->>'is_paused','false') = 'true' then
+    v_missing := array_append(v_missing, 'suspended');
+  end if;
+  if not exists (select 1 from public.kyc_verifications k where k.user_id = v_pc.user_id
+      and k.status = 'approved' and (k.expires_at is null or k.expires_at > now())) then
+    v_missing := array_append(v_missing, 'identity_verification');
+  end if;
+  if v_identity = 'company' and (
+    not exists (select 1 from public.provider_company_verification_submissions s
+      where s.user_id = v_pc.user_id and s.category_slug = v_category
+        and s.document_type = 'business_registration' and s.status = 'approved')
+    or not exists (select 1 from public.provider_company_verification_submissions s
+      where s.user_id = v_pc.user_id and s.category_slug = v_category
+        and s.document_type = 'business_licence' and s.status = 'approved')
+  ) then v_missing := array_append(v_missing, 'company_verification'); end if;
+  if v_verification_policy = 'required_proof' and not private.provider_capability_evidence_is_approved(v_pc.id)
+  then v_missing := array_append(v_missing, 'capability_verification'); end if;
+  if v_plan is distinct from (case when v_identity = 'company' then v_cfg.company_plan else v_cfg.individual_plan end)
+  then v_missing := array_append(v_missing, case when v_identity = 'company' then 'pro_subscription' else 'provider_subscription' end); end if;
+  if not private.category_plan_is_allowed(v_category,v_plan) then
+    v_missing:=array_append(v_missing,'category_plan_not_allowed');
+  end if;
+
+  v_check := private.check_verification_requirement(v_pc.user_id, 'need_offer', v_category, v_pc.capability_slug);
+  if not coalesce((v_check->>'allowed')::boolean, false) then
+    v_missing := v_missing || array(select jsonb_array_elements_text(coalesce(v_check->'missing_requirements','[]'::jsonb)));
+  end if;
+  select p.country into v_country from public.profiles p where p.id=v_pc.user_id;
+  v_check:=private.check_country_verification_requirements(v_pc.user_id,v_country,v_category,
+    v_pc.capability_slug,v_identity);
+  if not coalesce((v_check->>'allowed')::boolean,false) then
+    v_missing:=v_missing || array(select jsonb_array_elements_text(coalesce(v_check->'missing','[]'::jsonb)));
+  end if;
+
+  select coalesce(sum(coalesce((v_cfg.tier_costs->>upper(coalesce(c.verification_tier,'B')))::integer,0)),0)
+    into v_active_points
+  from public.provider_capabilities pc
+  join public.need_capabilities n on n.slug = pc.capability_slug
+  join public.need_categories c on c.slug = n.category_slug
+  where pc.user_id = v_pc.user_id and pc.is_active and pc.activation_status = 'active'
+    and coalesce(pc.identity_type,(select cp.provider_type from public.provider_category_profiles cp
+      where cp.user_id = pc.user_id and cp.category_slug = n.category_slug limit 1),'individual') = v_identity;
+  if v_active_points > v_allowance then v_missing := array_append(v_missing,'activation_allowance_exceeded'); end if;
+  if exists (select 1 from public.provider_activation_restrictions r where r.category_slug = v_category and r.restricted)
+  then v_missing := array_append(v_missing,'category_restricted'); end if;
+  return jsonb_build_object('status', case when cardinality(v_missing)=0 then 'ready' else 'ineligible' end,
+    'missing',to_jsonb(v_missing),'provider_type',v_identity,'active_plan',v_plan,
+    'required_plan',case when v_identity='company' then v_cfg.company_plan else v_cfg.individual_plan end);
+end;
+$$;
+revoke all on function private.provider_activation_missing(uuid) from public,anon,authenticated;
+
+-- Recheck identity, regulatory verification, exact plan, and point budget in
+-- the same transaction that flips the capability state.
+create or replace function public.activate_provider_capability(p_capability_id uuid)
+returns jsonb language plpgsql security definer
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_user uuid := auth.uid();
+  v_pc public.provider_capabilities%rowtype;
+  v_category text;
+  v_tier text;
+  v_identity text;
+  v_cost integer;
+  v_allowance integer;
+  v_used integer;
+  v_cfg public.provider_activation_policy%rowtype;
+  v_missing jsonb;
+begin
+  if v_user is null then raise exception 'Authentication is required to activate a provider service.' using errcode='42501'; end if;
+  perform pg_advisory_xact_lock(hashtextextended(v_user::text,846201));
+  select * into v_pc from public.provider_capabilities where id=p_capability_id and user_id=v_user for update;
+  if not found then raise exception 'Registered provider service was not found.' using errcode='P0002'; end if;
+  select n.category_slug, upper(coalesce(c.verification_tier,'B')) into v_category,v_tier
+  from public.need_capabilities n join public.need_categories c on c.slug=n.category_slug
+  where n.slug=v_pc.capability_slug and n.is_active and c.is_active;
+  if v_category is null then raise exception 'This provider service is not available for activation.' using errcode='P0215'; end if;
+  select cp.provider_type into v_identity from public.provider_category_profiles cp
+    where cp.user_id=v_user and cp.category_slug=v_category for update;
+  if v_identity is null or (v_pc.identity_type is not null and v_pc.identity_type is distinct from v_identity) then
+    raise exception 'Switch to this service category identity before activating it.' using errcode='P0216';
+  end if;
+  if not private.category_is_enabled_for_country(v_category,(select p.country from public.profiles p where p.id=v_user)) then
+    raise exception 'This category is unavailable in your market.' using errcode='P0215';
+  end if;
+  select * into v_cfg from public.provider_activation_policy where singleton;
+  v_cost := coalesce((v_cfg.tier_costs->>v_tier)::integer,0);
+  if v_cost <= 0 then raise exception 'Activation cost is not configured for this category tier.' using errcode='P0215'; end if;
+  v_allowance := case when v_identity='company' then v_cfg.company_allowance else v_cfg.individual_allowance end;
+  v_missing := private.provider_activation_missing(p_capability_id)->'missing';
+  if jsonb_array_length(v_missing)>0 then
+    raise exception 'Provider activation is not eligible: %',v_missing::text using errcode='P0215';
+  end if;
+  select coalesce(sum(coalesce((v_cfg.tier_costs->>upper(coalesce(c.verification_tier,'B')))::integer,0)),0)
+  into v_used from public.provider_capabilities pc
+    join public.need_capabilities n on n.slug=pc.capability_slug
+    join public.need_categories c on c.slug=n.category_slug
+  where pc.user_id=v_user and pc.is_active and pc.activation_status='active'
+    and pc.id<>p_capability_id
+    and coalesce(pc.identity_type,(select cp.provider_type from public.provider_category_profiles cp
+      where cp.user_id=pc.user_id and cp.category_slug=n.category_slug limit 1))=v_identity;
+  if v_used+v_cost>v_allowance then
+    raise exception 'Activation exceeds the % point allowance by % point(s).',v_allowance,v_used+v_cost-v_allowance
+      using errcode='P0215', detail=jsonb_build_object('used_points',v_used,'requested_points',v_cost,
+        'allowance',v_allowance,'additional_points_needed',v_used+v_cost-v_allowance)::text;
+  end if;
+  update public.provider_capabilities set is_active=true,activation_status='active',activated_at=now(),
+    identity_type=v_identity,deactivated_at=null,deactivation_reason=null,activation_updated_at=now() where id=p_capability_id;
+  insert into public.provider_activation_history(user_id,provider_capability_id,action,reason,performed_by)
+  values(v_user,p_capability_id,'activated','server_eligibility_and_allowance_passed',v_user);
+  return jsonb_build_object('status','active','used_points',v_used+v_cost,'allowance',v_allowance,
+    'remaining_points',v_allowance-v_used-v_cost,'activation_cost',v_cost);
+end;
+$$;
+revoke all on function public.activate_provider_capability(uuid) from public,anon;
+grant execute on function public.activate_provider_capability(uuid) to authenticated;
+
+-- Offer guard runs before existing offer count, terms, and acceptance workflow
+-- triggers. needs_requests is the only valid offer target: recommendations and
+-- interest records have no accepted request_type or request ID.
+create or replace function private.require_eligible_provider_need_offer()
+returns trigger language plpgsql security definer
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_user uuid := auth.uid();
+  v_need public.needs_requests%rowtype;
+  v_provider_country text;
+  v_plan text;
+  v_capability public.provider_capabilities%rowtype;
+  v_identity text;
+  v_status jsonb;
+  v_check jsonb;
+  v_cfg public.provider_activation_policy%rowtype;
+  v_found boolean := false;
+  v_last_missing jsonb := '[]'::jsonb;
+  v_country_check jsonb;
+  v_request_country_check jsonb;
+begin
+  if v_user is null then raise exception 'Authentication is required to make an offer.' using errcode='42501'; end if;
+  if new.offer_maker_id is distinct from v_user then
+    raise exception 'An offer can only be submitted for the authenticated user.' using errcode='42501';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended(v_user::text,846201));
+  select * into v_need from public.needs_requests where request_id=new.need_id for update;
+  if not found or v_need.requester_id is null
+    or coalesce(v_need.request_type,'') not in ('general','loan','forex') then
+    raise exception 'Offers can only be made on genuine marketplace requests.' using errcode='P0201';
+  end if;
+  if v_need.status <> 'active' or (v_need.expires_at is not null and v_need.expires_at<=now())
+    or coalesce(v_need.admin_review_status,'clear')<>'clear' then
+    raise exception 'This request is expired, matched, unavailable, or under review.' using errcode='P0202';
+  end if;
+  if v_need.requester_id=v_user then raise exception 'You cannot make an offer on your own request.' using errcode='P0205'; end if;
+  if exists(select 1 from public.user_blocks b where
+      (b.blocker_id=v_user and b.blocked_id=v_need.requester_id)
+      or (b.blocker_id=v_need.requester_id and b.blocked_id=v_user)) then
+    raise exception 'You cannot participate in this request because one participant has blocked the other.' using errcode='P0207';
+  end if;
+  if not exists(select 1 from public.kyc_verifications k where k.user_id=v_user and k.status='approved'
+      and (k.expires_at is null or k.expires_at>now())) then
+    raise exception 'Current approved identity verification is required to make offers.' using errcode='P0208';
+  end if;
+  select p.country into v_provider_country from public.profiles p where p.id=v_user;
+  if v_need.category_slug is null
+    or not exists(select 1 from public.need_categories c where c.slug=v_need.category_slug and c.is_active)
+    or not private.category_is_enabled_for_country(v_need.category_slug,v_need.country)
+    or not private.category_is_enabled_for_country(v_need.category_slug,v_provider_country) then
+    raise exception 'This category is not enabled in the request or provider market.' using errcode='P0215';
+  end if;
+  v_plan:=private.active_provider_plan(v_user);
+  select * into v_cfg from public.provider_activation_policy where singleton;
+
+  for v_capability in
+    select pc.* from public.provider_capabilities pc
+      join public.need_capabilities n on n.slug=pc.capability_slug
+      join public.provider_category_profiles cp on cp.user_id=pc.user_id and cp.category_slug=n.category_slug
+    where pc.user_id=v_user and pc.is_active and pc.activation_status='active'
+      and coalesce(pc.identity_type,cp.provider_type)=cp.provider_type
+      and ((v_need.capability_slug is not null and pc.capability_slug=v_need.capability_slug)
+        or (v_need.capability_slug is null and n.category_slug=v_need.category_slug))
+    order by pc.activated_at nulls last,pc.created_at
+  loop
+    v_found:=true;
+    select cp.provider_type into v_identity from public.provider_category_profiles cp
+      join public.need_capabilities n on n.category_slug=cp.category_slug
+      where cp.user_id=v_user and n.slug=v_capability.capability_slug limit 1;
+    if v_plan is distinct from (case when v_identity='company' then v_cfg.company_plan else v_cfg.individual_plan end) then
+      v_last_missing:=jsonb_build_array(case when v_identity='company' then 'pro_subscription' else 'provider_subscription' end);
+      continue;
+    end if;
+    if not private.category_plan_is_allowed(v_need.category_slug,v_plan) then
+      v_last_missing:=jsonb_build_array('category_plan_not_allowed');
+      continue;
+    end if;
+    v_status:=private.provider_activation_missing(v_capability.id);
+    v_check:=private.check_verification_requirement(v_user,'need_offer',v_need.category_slug,v_capability.capability_slug);
+    v_country_check:=private.check_country_verification_requirements(v_user,v_provider_country,
+      v_need.category_slug,v_capability.capability_slug,v_identity);
+    if upper(coalesce(v_need.country,''))<>upper(coalesce(v_provider_country,'')) then
+      v_request_country_check:=private.check_country_verification_requirements(v_user,v_need.country,
+        v_need.category_slug,v_capability.capability_slug,v_identity);
+    else
+      v_request_country_check:='{"allowed":true,"missing":[]}'::jsonb;
+    end if;
+    if jsonb_array_length(v_status->'missing')=0 and coalesce((v_check->>'allowed')::boolean,false)
+      and coalesce((v_country_check->>'allowed')::boolean,false)
+      and coalesce((v_request_country_check->>'allowed')::boolean,false)
+      then
+      new.status:='pending';
+      new.accepted_at:=null;
+      new.terms_locked_at:=now();
+      return new;
+    end if;
+    v_last_missing:=coalesce(v_status->'missing','[]'::jsonb) ||
+      coalesce(v_check->'missing_requirements','[]'::jsonb) ||
+      coalesce(v_country_check->'missing','[]'::jsonb) ||
+      coalesce(v_request_country_check->'missing','[]'::jsonb);
+  end loop;
+
+  if not v_found then
+    raise exception 'An activated matching provider capability is required to make this offer.' using errcode='P0215';
+  end if;
+  raise exception 'Provider offer eligibility requirements are not satisfied: %',v_last_missing::text using errcode='P0215';
+end;
+$$;
+drop trigger if exists trg_a_provider_offer_eligibility on public.need_offers;
+create trigger trg_a_provider_offer_eligibility before insert on public.need_offers
+  for each row execute function private.require_eligible_provider_need_offer();
+revoke all on function private.require_eligible_provider_need_offer() from public,anon,authenticated;
+
+-- Expiry/cancellation turns off active rows but keeps every registration and
+-- related record. Renewal retries previously activated rows in stable order;
+-- only currently eligible services that fit the live allowance are restored.
+create or replace function private.enforce_subscription_activation_lifecycle()
+returns trigger language plpgsql security definer
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_user uuid;
+  v_active boolean;
+  v_cap public.provider_capabilities%rowtype;
+  v_status jsonb;
+begin
+  if tg_op='DELETE' then v_user:=old.user_id; else v_user:=new.user_id; end if;
+  if v_user is null then if tg_op='DELETE' then return old; else return new; end if; end if;
+  perform pg_advisory_xact_lock(hashtextextended(v_user::text,846201));
+  if tg_op='DELETE' then
+    v_active:=false;
+  else
+    v_active:=new.status::text='active' and (new.expires_at is null or new.expires_at>now());
+  end if;
+  if not v_active then
+    update public.provider_capabilities pc set is_active=false,activation_status='expired',
+      deactivated_at=now(),deactivation_reason='subscription_inactive',activation_updated_at=now()
+    where pc.user_id=v_user and pc.activation_status<>'suspended';
+    insert into public.provider_activation_history(user_id,provider_capability_id,action,reason,performed_by)
+    select v_user,pc.id,'expired','subscription_inactive',null from public.provider_capabilities pc
+      where pc.user_id=v_user and pc.activation_status='expired';
+    if tg_op='DELETE' then return old; else return new; end if;
+  end if;
+
+  -- If the active plan changed, stop capabilities whose current identity no
+  -- longer matches that subscription before considering any restoration.
+  update public.provider_capabilities pc set is_active=false,activation_status='expired',
+    deactivated_at=now(),deactivation_reason='subscription_identity_mismatch',activation_updated_at=now()
+  from public.need_capabilities n,public.provider_category_profiles cp,public.provider_activation_policy cfg
+  where pc.user_id=v_user and n.slug=pc.capability_slug and cp.user_id=pc.user_id
+    and cp.category_slug=n.category_slug and cfg.singleton and pc.is_active
+    and ((cp.provider_type='company' and new.plan::text<>cfg.company_plan)
+      or (cp.provider_type='individual' and new.plan::text<>cfg.individual_plan));
+
+  for v_cap in select pc.* from public.provider_capabilities pc
+      join public.need_capabilities n on n.slug=pc.capability_slug
+      join public.provider_category_profiles cp on cp.user_id=pc.user_id and cp.category_slug=n.category_slug
+    where pc.user_id=v_user and pc.activation_status='expired' and pc.activated_at is not null
+      and pc.identity_type=cp.provider_type
+      and coalesce(pc.metadata->>'is_suspended','false')<>'true'
+    order by pc.activated_at,pc.created_at,pc.id for update
+  loop
+    update public.provider_capabilities set is_active=true,activation_status='active',
+      deactivated_at=null,deactivation_reason=null,activation_updated_at=now() where id=v_cap.id;
+    v_status:=private.provider_activation_missing(v_cap.id);
+    if jsonb_array_length(coalesce(v_status->'missing','[]'::jsonb))>0 then
+      update public.provider_capabilities set is_active=false,activation_status='expired',
+        deactivated_at=now(),deactivation_reason='renewal_eligibility_failed',activation_updated_at=now()
+        where id=v_cap.id;
+    else
+      insert into public.provider_activation_history(user_id,provider_capability_id,action,reason,performed_by)
+      values(v_user,v_cap.id,'renewed','renewed_subscription_and_current_policy',null);
+    end if;
+  end loop;
+  return new;
+end;
+$$;
+drop trigger if exists trg_subscription_activation_lifecycle on public.subscriptions;
+create trigger trg_subscription_activation_lifecycle after insert or update or delete on public.subscriptions
+  for each row execute function private.enforce_subscription_activation_lifecycle();
+
+-- Acquire the same per-user lock before the subscription row changes so offers
+-- cannot observe an old active plan while expiry/cancellation is committing.
+create or replace function private.lock_provider_subscription_lifecycle()
+returns trigger language plpgsql security definer
+set search_path=public,private,pg_temp as $$
+declare v_first uuid; v_second uuid;
+begin
+  if tg_op='INSERT' then v_first:=new.user_id;
+  elsif tg_op='DELETE' then v_first:=old.user_id;
+  else
+    v_first:=least(old.user_id,new.user_id);
+    v_second:=greatest(old.user_id,new.user_id);
+  end if;
+  if v_first is not null then perform pg_advisory_xact_lock(hashtextextended(v_first::text,846201)); end if;
+  if v_second is not null and v_second is distinct from v_first then
+    perform pg_advisory_xact_lock(hashtextextended(v_second::text,846201));
+  end if;
+  if tg_op='DELETE' then return old; else return new; end if;
+end $$;
+drop trigger if exists trg_provider_subscription_lock on public.subscriptions;
+create trigger trg_provider_subscription_lock before insert or update or delete on public.subscriptions
+  for each row execute function private.lock_provider_subscription_lifecycle();
+
+-- Identity switching keeps its existing review flow and registration records,
+-- but now requires the explicit confirmation flag and correct subscription.
+revoke all on function private.switch_provider_identity_internal(text,text,jsonb) from public,anon,authenticated;
+drop function if exists public.switch_provider_identity(text,text,jsonb);
+create function public.switch_provider_identity(
+  p_category_slug text,p_to_identity text,p_presentation jsonb,p_confirm boolean
+) returns jsonb language plpgsql security definer
+set search_path=public,private,pg_temp as $$
+declare
+  v_user uuid:=auth.uid();
+  v_from text;
+  v_plan text;
+  v_cfg public.provider_activation_policy%rowtype;
+  v_result jsonb;
+  v_cap public.provider_capabilities%rowtype;
+  v_restored integer:=0;
+begin
+  if v_user is null then raise exception 'Not authenticated.' using errcode='42501'; end if;
+  if p_confirm is distinct from true then raise exception 'Explicit confirmation is required to switch provider identity.' using errcode='P0216'; end if;
+  if p_to_identity not in ('individual','company') then raise exception 'Invalid provider identity.' using errcode='P0216'; end if;
+  perform pg_advisory_xact_lock(hashtextextended(v_user::text,846201));
+  select provider_type into v_from from public.provider_category_profiles
+    where user_id=v_user and category_slug=p_category_slug for update;
+  if v_from is null or v_from=p_to_identity then raise exception 'Identity switch is unavailable.' using errcode='P0216'; end if;
+  select * into v_cfg from public.provider_activation_policy where singleton;
+  v_plan:=private.active_provider_plan(v_user);
+  if v_plan is distinct from (case when p_to_identity='company' then v_cfg.company_plan else v_cfg.individual_plan end) then
+    raise exception 'The % subscription is required before switching to this identity.',
+      case when p_to_identity='company' then 'Pro' else 'Provider' end using errcode='P0215';
+  end if;
+
+  v_result:=private.switch_provider_identity_internal(p_category_slug,p_to_identity,coalesce(p_presentation,'{}'::jsonb));
+  -- The legacy switch routine deactivates old services and provisionally turns
+  -- on target registrations. Reset those rows, then explicitly restore only
+  -- previously activated services through the same points/verification RPC.
+  update public.provider_capabilities pc set is_active=false,activation_updated_at=now()
+  from public.need_capabilities n where n.slug=pc.capability_slug and pc.user_id=v_user
+    and n.category_slug=p_category_slug and n.capability_type='service';
+  for v_cap in select pc.* from public.provider_capabilities pc
+    join public.need_capabilities n on n.slug=pc.capability_slug
+    where pc.user_id=v_user and n.category_slug=p_category_slug and n.capability_type='service'
+      and pc.identity_type=p_to_identity and pc.activation_status='active'
+    order by pc.activated_at nulls last,pc.created_at,pc.id for update
+  loop
+    begin
+      perform public.activate_provider_capability(v_cap.id);
+      v_restored:=v_restored+1;
+    exception when sqlstate 'P0215' then
+      update public.provider_capabilities set is_active=false,activation_status='expired',
+        deactivated_at=now(),deactivation_reason='identity_switch_eligibility_failed',activation_updated_at=now()
+        where id=v_cap.id;
+    end;
+  end loop;
+  return v_result || jsonb_build_object('restored_eligible_capabilities',v_restored);
+end;
+$$;
+revoke all on function public.switch_provider_identity(text,text,jsonb,boolean) from public,anon;
+grant execute on function public.switch_provider_identity(text,text,jsonb,boolean) to authenticated;
+
+-- Retain owner access to all registrations while exposing only currently
+-- eligible capabilities to other marketplace participants. This also closes
+-- the natural-expiry gap in the older market-only SELECT policy.
+drop policy if exists "Provider capabilities visible for active market categories" on public.provider_capabilities;
+drop policy if exists "Provider capabilities viewable by all" on public.provider_capabilities;
+create policy provider_capabilities_owner_or_eligible_select on public.provider_capabilities
+  for select to authenticated using (
+    user_id=auth.uid() or private.is_admin() or (
+      is_active and activation_status='active'
+      and coalesce(private.provider_activation_missing(id)->'missing','[]'::jsonb)='[]'::jsonb
+      and private.provider_service_is_market_visible(capability_slug,user_id,auth.uid())
+    )
+  );
+
+create or replace view public.v_provider_badges as
+select pc.user_id,pc.capability_slug,nc.name as capability_name,nc.category_slug,
+       category.name as category_name,category.icon as category_icon,
+       pc.verification_level,
+       coalesce(k.status='approved' and (k.expires_at is null or k.expires_at>now()),false) as kyc_verified,
+       p.phone_verified_at is not null as phone_verified
+from public.provider_capabilities pc
+join public.need_capabilities nc on nc.slug=pc.capability_slug
+join public.need_categories category on category.slug=nc.category_slug
+join public.profiles p on p.id=pc.user_id
+left join public.kyc_verifications k on k.user_id=pc.user_id
+where category.is_active and nc.is_active and pc.is_active and pc.activation_status='active'
+  and coalesce(private.provider_activation_missing(pc.id)->'missing','[]'::jsonb)='[]'::jsonb
+  and private.provider_service_is_market_visible(pc.capability_slug,pc.user_id,auth.uid());
+
+-- Matching discovery omits capabilities that no longer satisfy the live plan,
+-- verification, activation budget, market, or country requirements.
+create or replace function public.get_provider_opportunities(p_user_id uuid default null,p_limit int default 20)
+returns table(capability_slug text,capability_name text,category_slug text,category_name text,
+ category_icon text,open_needs_count bigint,latest_need_id uuid,latest_need_title text,
+ latest_need_budget bigint,latest_need_currency text,latest_need_location text,latest_need_created_at timestamptz)
+language plpgsql security definer set search_path=public,private,pg_temp as $$
+declare v_caller uuid:=coalesce(p_user_id,auth.uid()); v_provider_country text;
+begin
+  if v_caller is null or (v_caller<>auth.uid() and not private.is_admin()) then return; end if;
+  select country into v_provider_country from public.profiles where id=v_caller;
+  return query with eligible_caps as (
+    select pc.capability_slug,coalesce(pc.identity_type,'individual') identity_type,
+      n.name capability_name,n.category_slug,c.name category_name,c.icon category_icon
+    from public.provider_capabilities pc join public.need_capabilities n on n.slug=pc.capability_slug
+      join public.need_categories c on c.slug=n.category_slug
+    where pc.user_id=v_caller and pc.is_active and pc.activation_status='active'
+      and coalesce(private.provider_activation_missing(pc.id)->'missing','[]'::jsonb)='[]'::jsonb
+      and private.category_is_enabled_for_country(c.slug,v_provider_country)
+  ), matches as (
+    select ec.capability_slug,r.request_id,r.title,r.budget,r.currency,r.location,r.listed_at
+    from eligible_caps ec join public.needs_requests r
+      on r.capability_slug=ec.capability_slug or (r.capability_slug is null and r.category_slug=ec.category_slug)
+    where r.request_type in ('general','loan','forex') and r.status='active'
+      and (r.expires_at is null or r.expires_at>now()) and coalesce(r.admin_review_status,'clear')='clear'
+      and r.requester_id is distinct from v_caller
+      and private.category_is_enabled_for_country(ec.category_slug,r.country)
+      and coalesce(private.check_country_verification_requirements(v_caller,r.country,ec.category_slug,
+        ec.capability_slug,ec.identity_type)->'missing','[]'::jsonb)='[]'::jsonb
+      and not exists(select 1 from public.user_blocks b where
+        (b.blocker_id=v_caller and b.blocked_id=r.requester_id) or (b.blocker_id=r.requester_id and b.blocked_id=v_caller))
+      and not exists(select 1 from public.need_offers o where o.need_id=r.request_id and o.offer_maker_id=v_caller)
+  ), counts as (select m.capability_slug,count(*) cnt from matches m group by m.capability_slug)
+  select ec.capability_slug,ec.capability_name,ec.category_slug,ec.category_name,ec.category_icon,ct.cnt,
+    latest.request_id,latest.title,latest.budget,latest.currency,latest.location,latest.listed_at
+  from counts ct join eligible_caps ec on ec.capability_slug=ct.capability_slug
+  cross join lateral(select m.request_id,m.title,m.budget,m.currency,m.location,m.listed_at from matches m
+    where m.capability_slug=ct.capability_slug order by m.listed_at desc limit 1) latest
+  order by ct.cnt desc,latest.listed_at desc limit p_limit;
+end $$;
+revoke all on function public.get_provider_opportunities(uuid,int) from public,anon;
+grant execute on function public.get_provider_opportunities(uuid,int) to authenticated;
+
+notify pgrst,'reload schema';
+commit;
+
+-- END MERGED FILE: 20261212100000_secure_provider_offer_eligibility.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: 20261212110000_provider_need_offer_precheck.sql
+-- ============================================================================
+
+-- Read-only precheck for the existing need_offers insert guard. The insert
+-- trigger remains authoritative and repeats eligibility in its transaction.
+create or replace function public.check_provider_need_offer_eligibility(p_need_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_user uuid := auth.uid();
+  v_need public.needs_requests%rowtype;
+  v_provider_country text;
+  v_cfg public.provider_activation_policy%rowtype;
+  v_pc public.provider_capabilities%rowtype;
+  v_identity text;
+  v_plan text;
+  v_status jsonb;
+  v_check jsonb;
+  v_country_check jsonb;
+  v_request_country_check jsonb;
+  v_found boolean := false;
+  v_missing jsonb := '[]'::jsonb;
+  v_reason text := 'not_registered';
+begin
+  if v_user is null then raise exception 'Authentication is required.' using errcode='42501'; end if;
+  select * into v_need from public.needs_requests where request_id=p_need_id;
+  if not found or v_need.requester_id is null
+    or coalesce(v_need.request_type,'') not in ('general','loan','forex') then
+    return jsonb_build_object('eligible',false,'reason','unavailable');
+  end if;
+  if v_need.status <> 'active' or (v_need.expires_at is not null and v_need.expires_at<=now())
+    or coalesce(v_need.admin_review_status,'clear')<>'clear' or v_need.requester_id=v_user then
+    return jsonb_build_object('eligible',false,'reason','unavailable');
+  end if;
+  select p.country into v_provider_country from public.profiles p where p.id=v_user;
+  v_plan:=private.active_provider_plan(v_user);
+  select * into v_cfg from public.provider_activation_policy where singleton;
+  for v_pc in
+    select pc.* from public.provider_capabilities pc
+      join public.need_capabilities n on n.slug=pc.capability_slug
+      join public.provider_category_profiles cp on cp.user_id=pc.user_id and cp.category_slug=n.category_slug
+    where pc.user_id=v_user and n.category_slug=v_need.category_slug
+      and (v_need.capability_slug is null or pc.capability_slug=v_need.capability_slug)
+    order by pc.created_at
+  loop
+    v_found:=true;
+    select cp.provider_type into v_identity from public.provider_category_profiles cp
+      where cp.user_id=v_user and cp.category_slug=v_need.category_slug;
+    if not v_pc.is_active or v_pc.activation_status is distinct from 'active' then
+      v_reason:=case when v_pc.activation_status='suspended' then 'unavailable' else 'not_activated' end;
+      continue;
+    end if;
+    if v_plan is distinct from (case when v_identity='company' then v_cfg.company_plan else v_cfg.individual_plan end) then
+      v_reason:='subscription_expired'; continue;
+    end if;
+    v_status:=private.provider_activation_missing(v_pc.id);
+    v_check:=private.check_verification_requirement(v_user,'need_offer',v_need.category_slug,v_pc.capability_slug);
+    v_country_check:=private.check_country_verification_requirements(v_user,v_provider_country,
+      v_need.category_slug,v_pc.capability_slug,v_identity);
+    if upper(coalesce(v_need.country,''))<>upper(coalesce(v_provider_country,'')) then
+      v_request_country_check:=private.check_country_verification_requirements(v_user,v_need.country,
+        v_need.category_slug,v_pc.capability_slug,v_identity);
+    else
+      v_request_country_check:='{"allowed":true,"missing":[]}'::jsonb;
+    end if;
+    if jsonb_array_length(v_status->'missing')=0
+      and coalesce((v_check->>'allowed')::boolean,false)
+      and coalesce((v_country_check->>'allowed')::boolean,false)
+      and coalesce((v_request_country_check->>'allowed')::boolean,false) then
+      return jsonb_build_object('eligible',true,'reason','eligible');
+    end if;
+    v_missing:=coalesce(v_status->'missing','[]'::jsonb)
+      || coalesce(v_check->'missing_requirements','[]'::jsonb)
+      || coalesce(v_country_check->'missing','[]'::jsonb)
+      || coalesce(v_request_country_check->'missing','[]'::jsonb);
+    if v_missing ?| array['provider_subscription','pro_subscription'] then
+      v_reason:='subscription_expired';
+    elsif v_missing ?| array['capability_verification','identity_verification','company_verification'] then
+      v_reason:='verification_pending';
+    elsif v_missing ? 'activation_allowance_exceeded' then
+      v_reason:='activation_limit_reached';
+    else
+      v_reason:='not_activated';
+    end if;
+  end loop;
+  if not v_found then v_reason:='not_registered'; end if;
+  return jsonb_build_object('eligible',false,'reason',v_reason,'missing',v_missing);
+end;
+$$;
+revoke all on function public.check_provider_need_offer_eligibility(uuid) from public, anon;
+grant execute on function public.check_provider_need_offer_eligibility(uuid) to authenticated;
+
+-- END MERGED FILE: 20261212110000_provider_need_offer_precheck.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: 20261212120000_fix_provider_capability_owner_read.sql
+-- ============================================================================
+
+-- Keep internal eligibility detail functions private while allowing the
+-- provider_capabilities RLS policy to evaluate marketplace visibility.
+create or replace function private.provider_capability_visible_to_current_user(
+  p_capability_id uuid
+) returns boolean
+language plpgsql
+stable
+security definer
+set search_path = public, private, pg_temp
+set row_security = off
+as $$
+declare
+  v_user uuid := auth.uid();
+  v_capability public.provider_capabilities%rowtype;
+begin
+  if v_user is null then return false; end if;
+  select * into v_capability
+  from public.provider_capabilities
+  where id = p_capability_id;
+  if not found then return false; end if;
+
+  if v_capability.user_id = v_user or private.is_admin() then
+    return true;
+  end if;
+
+  return v_capability.is_active
+    and v_capability.activation_status = 'active'
+    and coalesce(
+      private.provider_activation_missing(v_capability.id)->'missing',
+      '[]'::jsonb
+    ) = '[]'::jsonb
+    and private.provider_service_is_market_visible(
+      v_capability.capability_slug,
+      v_capability.user_id,
+      v_user
+    );
+end;
+$$;
+revoke all on function private.provider_capability_visible_to_current_user(uuid)
+  from public, anon;
+grant execute on function private.provider_capability_visible_to_current_user(uuid)
+  to authenticated;
+
+drop policy if exists provider_capabilities_owner_or_eligible_select
+  on public.provider_capabilities;
+create policy provider_capabilities_owner_or_eligible_select
+  on public.provider_capabilities
+  for select to authenticated
+  using (private.provider_capability_visible_to_current_user(id));
+
+notify pgrst, 'reload schema';
+
+-- END MERGED FILE: 20261212120000_fix_provider_capability_owner_read.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: 20261212130000_fix_provider_activation_status_rpc.sql
+-- ============================================================================
+
+-- Fix runtime table-alias bug (p.tier_costs -> v_policy.tier_costs) in
+-- public.get_provider_activation_status(uuid).
+begin;
+
+create or replace function public.get_provider_activation_status(p_capability_id uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_pc public.provider_capabilities%rowtype;
+  v_category text;
+  v_tier text;
+  v_identity text;
+  v_policy public.provider_activation_policy%rowtype;
+  v_used integer;
+  v_cost integer;
+  v_allowance integer;
+  v_base jsonb;
+  v_plan text;
+  v_missing jsonb;
+  v_points_needed integer;
+begin
+  select * into v_pc from public.provider_capabilities
+  where id = p_capability_id and user_id = auth.uid();
+  if not found then return null; end if;
+
+  select n.category_slug, upper(coalesce(c.verification_tier, 'B'))
+    into v_category, v_tier
+  from public.need_capabilities n
+  join public.need_categories c on c.slug = n.category_slug
+  where n.slug = v_pc.capability_slug;
+
+  select coalesce(v_pc.identity_type, cp.provider_type, 'individual')
+    into v_identity
+  from public.provider_category_profiles cp
+  where cp.user_id = v_pc.user_id and cp.category_slug = v_category;
+  v_identity := coalesce(v_identity, v_pc.identity_type, 'individual');
+
+  select * into v_policy from public.provider_activation_policy where singleton;
+  v_cost := coalesce((v_policy.tier_costs->>v_tier)::integer, 0);
+  v_allowance := case
+    when v_identity = 'company' then v_policy.company_allowance
+    else v_policy.individual_allowance
+  end;
+  v_plan := private.active_provider_plan(v_pc.user_id);
+
+  select coalesce(
+    sum(coalesce((v_policy.tier_costs->>upper(coalesce(c.verification_tier, 'B')))::integer, 0)),
+    0
+  )
+    into v_used
+  from public.provider_capabilities pc
+  join public.need_capabilities n on n.slug = pc.capability_slug
+  join public.need_categories c on c.slug = n.category_slug
+  where pc.user_id = v_pc.user_id
+    and pc.is_active
+    and pc.activation_status = 'active'
+    and coalesce(
+      pc.identity_type,
+      (select cp.provider_type
+       from public.provider_category_profiles cp
+       where cp.user_id = pc.user_id and cp.category_slug = n.category_slug
+       limit 1),
+      'individual'
+    ) = v_identity;
+
+  v_base := private.provider_activation_missing(p_capability_id);
+  select coalesce(jsonb_agg(m.value), '[]'::jsonb)
+    into v_missing
+  from jsonb_array_elements_text(v_base->'missing') m(value)
+  where m.value not in ('provider_subscription', 'pro_subscription');
+
+  if (v_identity = 'company' and v_plan <> v_policy.company_plan)
+     or (v_identity <> 'company' and v_plan <> v_policy.individual_plan) then
+    v_missing := v_missing || jsonb_build_array(
+      case when v_identity = 'company' then 'pro_subscription' else 'provider_subscription' end
+    );
+  end if;
+
+  v_points_needed := greatest(
+    v_used + case when v_pc.activation_status = 'active' then 0 else v_cost end - v_allowance,
+    0
+  );
+
+  return v_base || jsonb_build_object(
+    'status', case
+      when v_missing ? 'suspended' then 'suspended'
+      when v_missing ? 'identity_verification'
+        or v_missing ? 'company_verification'
+        or v_missing ? 'capability_verification' then 'verification_required'
+      when v_missing ? 'provider_subscription'
+        or v_missing ? 'pro_subscription' then 'subscription_required'
+      when exists(
+        select 1 from public.provider_activation_restrictions r
+        where r.category_slug = v_category and r.restricted
+      ) then 'restricted'
+      when v_points_needed > 0 then 'activation_limit_reached'
+      else 'ready'
+    end,
+    'missing', v_missing,
+    'active_plan', v_plan,
+    'required_plan', case
+      when v_identity = 'company' then v_policy.company_plan
+      else v_policy.individual_plan
+    end,
+    'category_tier', v_tier,
+    'activation_cost', v_cost,
+    'used_points', v_used,
+    'allowance', v_allowance,
+    'remaining_points', greatest(v_allowance - v_used, 0),
+    'additional_points_needed', v_points_needed,
+    'restricted', exists(
+      select 1 from public.provider_activation_restrictions r
+      where r.category_slug = v_category and r.restricted
+    )
+  );
+end;
+$$;
+
+revoke all on function public.get_provider_activation_status(uuid) from public, anon;
+grant execute on function public.get_provider_activation_status(uuid) to authenticated;
+
+notify pgrst, 'reload schema';
+commit;
+
+-- END MERGED FILE: 20261212130000_fix_provider_activation_status_rpc.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: 20261213030300_provider_entity_subtypes.sql
+-- ============================================================================
+
+begin;
+
+alter table public.provider_company_profiles
+  add column if not exists entity_subtype text not null default 'company'
+    check (entity_subtype in ('company', 'organization')),
+  add column if not exists organization_type text
+    check (organization_type is null or char_length(organization_type) <= 120),
+  add column if not exists description text
+    check (description is null or char_length(description) <= 2000),
+  add column if not exists contact_email text
+    check (contact_email is null or char_length(contact_email) <= 254),
+  add column if not exists contact_phone text
+    check (contact_phone is null or char_length(contact_phone) <= 30),
+  add column if not exists representative_position text
+    check (representative_position is null or char_length(representative_position) <= 100);
+
+create or replace function public.save_provider_company_profile_extension(
+  p_category_slug text,
+  p_profile jsonb
+) returns void
+language plpgsql security definer
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_user uuid := auth.uid();
+  v_subtype text := coalesce(p_profile->>'entity_subtype', 'company');
+begin
+  if v_user is null then
+    raise exception 'Not authenticated' using errcode = '42501';
+  end if;
+  if p_category_slug is null or btrim(p_category_slug) = ''
+     or p_profile is null or jsonb_typeof(p_profile) <> 'object' then
+    raise exception 'Provider organization profile is invalid.' using errcode = 'P0201';
+  end if;
+  if v_subtype not in ('company', 'organization') then
+    raise exception 'Choose Company or Organization.' using errcode = 'P0204';
+  end if;
+  if char_length(coalesce(p_profile->>'organization_type', '')) > 120
+     or char_length(coalesce(p_profile->>'description', '')) > 2000
+     or char_length(coalesce(p_profile->>'contact_email', '')) > 254
+     or char_length(coalesce(p_profile->>'contact_phone', '')) > 30
+     or char_length(coalesce(p_profile->>'representative_position', '')) > 100 then
+    raise exception 'Provider organization profile details are too long.'
+      using errcode = 'P0204';
+  end if;
+
+  insert into public.provider_company_profiles as saved_profile (
+    user_id,
+    category_slug,
+    entity_subtype,
+    organization_type,
+    description,
+    contact_email,
+    contact_phone,
+    representative_position
+  )
+  select
+    v_user,
+    p_category_slug,
+    v_subtype,
+    nullif(btrim(p_profile->>'organization_type'), ''),
+    nullif(btrim(p_profile->>'description'), ''),
+    nullif(btrim(p_profile->>'contact_email'), ''),
+    nullif(btrim(p_profile->>'contact_phone'), ''),
+    nullif(btrim(p_profile->>'representative_position'), '')
+  where exists (
+    select 1 from public.provider_category_profiles pcp
+    where pcp.user_id = v_user
+      and pcp.category_slug = p_category_slug
+      and pcp.provider_type = 'company'
+  )
+  on conflict (user_id, category_slug) do update
+  set entity_subtype = excluded.entity_subtype,
+      organization_type = case when p_profile ? 'organization_type'
+        then excluded.organization_type else saved_profile.organization_type end,
+      description = case when p_profile ? 'description'
+        then excluded.description else saved_profile.description end,
+      contact_email = case when p_profile ? 'contact_email'
+        then excluded.contact_email else saved_profile.contact_email end,
+      contact_phone = case when p_profile ? 'contact_phone'
+        then excluded.contact_phone else saved_profile.contact_phone end,
+      representative_position = case when p_profile ? 'representative_position'
+        then excluded.representative_position
+        else saved_profile.representative_position end,
+      updated_at = now();
+
+  if not found then
+    raise exception 'Save your provider services before updating this profile.'
+      using errcode = 'P0202';
+  end if;
+end;
+$$;
+
+revoke all on function public.save_provider_company_profile_extension(text, jsonb)
+  from public, anon;
+grant execute on function public.save_provider_company_profile_extension(text, jsonb)
+  to authenticated;
+
+commit;
+
+-- END MERGED FILE: 20261213030300_provider_entity_subtypes.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: 20261215120000_allow_activated_providers_to_offer_without_global_kyc_gate.sql
+-- ============================================================================
+
+-- Need offers require an active provider subscription and a matching,
+-- activated capability. Category and country verification rules remain enforced.
+-- Global identity KYC is not an additional blanket gate for already activated
+-- providers; configured need_offer verification requirements remain authoritative.
+create or replace function private.require_eligible_provider_need_offer()
+returns trigger language plpgsql security definer
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_user uuid := auth.uid();
+  v_need public.needs_requests%rowtype;
+  v_provider_country text;
+  v_plan text;
+  v_capability public.provider_capabilities%rowtype;
+  v_identity text;
+  v_status jsonb;
+  v_check jsonb;
+  v_cfg public.provider_activation_policy%rowtype;
+  v_found boolean := false;
+  v_last_missing jsonb := '[]'::jsonb;
+  v_country_check jsonb;
+  v_request_country_check jsonb;
+begin
+  if v_user is null then raise exception 'Authentication is required to make an offer.' using errcode='42501'; end if;
+  if new.offer_maker_id is distinct from v_user then
+    raise exception 'An offer can only be submitted for the authenticated user.' using errcode='42501';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended(v_user::text,846201));
+  select * into v_need from public.needs_requests where request_id=new.need_id for update;
+  if not found or v_need.requester_id is null
+    or coalesce(v_need.request_type,'') not in ('general','loan','forex') then
+    raise exception 'Offers can only be made on genuine marketplace requests.' using errcode='P0201';
+  end if;
+  if v_need.status <> 'active' or (v_need.expires_at is not null and v_need.expires_at<=now())
+    or coalesce(v_need.admin_review_status,'clear')<>'clear' then
+    raise exception 'This request is expired, matched, unavailable, or under review.' using errcode='P0202';
+  end if;
+  if v_need.requester_id=v_user then raise exception 'You cannot make an offer on your own request.' using errcode='P0205'; end if;
+  if exists(select 1 from public.user_blocks b where
+      (b.blocker_id=v_user and b.blocked_id=v_need.requester_id)
+      or (b.blocker_id=v_need.requester_id and b.blocked_id=v_user)) then
+    raise exception 'You cannot participate in this request because one participant has blocked the other.' using errcode='P0207';
+  end if;
+  select p.country into v_provider_country from public.profiles p where p.id=v_user;
+  if v_need.category_slug is null
+    or not exists(select 1 from public.need_categories c where c.slug=v_need.category_slug and c.is_active)
+    or not private.category_is_enabled_for_country(v_need.category_slug,v_need.country)
+    or not private.category_is_enabled_for_country(v_need.category_slug,v_provider_country) then
+    raise exception 'This category is not enabled in the request or provider market.' using errcode='P0215';
+  end if;
+  v_plan:=private.active_provider_plan(v_user);
+  select * into v_cfg from public.provider_activation_policy where singleton;
+
+  for v_capability in
+    select pc.* from public.provider_capabilities pc
+      join public.need_capabilities n on n.slug=pc.capability_slug
+      join public.provider_category_profiles cp on cp.user_id=pc.user_id and cp.category_slug=n.category_slug
+    where pc.user_id=v_user and pc.is_active and pc.activation_status='active'
+      and coalesce(pc.identity_type,cp.provider_type)=cp.provider_type
+      and ((v_need.capability_slug is not null and pc.capability_slug=v_need.capability_slug)
+        or (v_need.capability_slug is null and n.category_slug=v_need.category_slug))
+    order by pc.activated_at nulls last,pc.created_at
+  loop
+    v_found:=true;
+    select cp.provider_type into v_identity from public.provider_category_profiles cp
+      join public.need_capabilities n on n.category_slug=cp.category_slug
+      where cp.user_id=v_user and n.slug=v_capability.capability_slug limit 1;
+    if v_plan is distinct from (case when v_identity='company' then v_cfg.company_plan else v_cfg.individual_plan end) then
+      v_last_missing:=jsonb_build_array(case when v_identity='company' then 'pro_subscription' else 'provider_subscription' end);
+      continue;
+    end if;
+    if not private.category_plan_is_allowed(v_need.category_slug,v_plan) then
+      v_last_missing:=jsonb_build_array('category_plan_not_allowed');
+      continue;
+    end if;
+    v_status:=private.provider_activation_missing(v_capability.id);
+    v_check:=private.check_verification_requirement(v_user,'need_offer',v_need.category_slug,v_capability.capability_slug);
+    v_country_check:=private.check_country_verification_requirements(v_user,v_provider_country,
+      v_need.category_slug,v_capability.capability_slug,v_identity);
+    if upper(coalesce(v_need.country,''))<>upper(coalesce(v_provider_country,'')) then
+      v_request_country_check:=private.check_country_verification_requirements(v_user,v_need.country,
+        v_need.category_slug,v_capability.capability_slug,v_identity);
+    else
+      v_request_country_check:='{"allowed":true,"missing":[]}'::jsonb;
+    end if;
+    if jsonb_array_length(v_status->'missing')=0 and coalesce((v_check->>'allowed')::boolean,false)
+      and coalesce((v_country_check->>'allowed')::boolean,false)
+      and coalesce((v_request_country_check->>'allowed')::boolean,false)
+      then
+      new.status:='pending';
+      new.accepted_at:=null;
+      new.terms_locked_at:=now();
+      return new;
+    end if;
+    v_last_missing:=coalesce(v_status->'missing','[]'::jsonb) ||
+      coalesce(v_check->'missing_requirements','[]'::jsonb) ||
+      coalesce(v_country_check->'missing','[]'::jsonb) ||
+      coalesce(v_request_country_check->'missing','[]'::jsonb);
+  end loop;
+
+  if not v_found then
+    raise exception 'An activated matching provider capability is required to make this offer.' using errcode='P0215';
+  end if;
+  raise exception 'Provider offer eligibility requirements are not satisfied: %',v_last_missing::text using errcode='P0215';
+end;
+$$;
+drop trigger if exists trg_a_provider_offer_eligibility on public.need_offers;
+create trigger trg_a_provider_offer_eligibility before insert on public.need_offers
+  for each row execute function private.require_eligible_provider_need_offer();
+revoke all on function private.require_eligible_provider_need_offer() from public,anon,authenticated;
+
+-- END MERGED FILE: 20261215120000_allow_activated_providers_to_offer_without_global_kyc_gate.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: 20261215130000_correct_test_047_website_need_category.sql
+-- ============================================================================
+
+-- Correct seeded sample requests whose subject belongs to another category.
+update public.needs_requests
+set category = (select name from public.need_categories where slug = 'procurement_sourcing'),
+    category_slug = 'procurement_sourcing',
+    capability_slug = 'bulk_procurement',
+    details = jsonb_build_object('item_needed', 'Maternity ward supplies')
+where title like '%Maternity Ward Supplies%'
+  and specification like 'Delivery kits, sterilisation supplies, and washable sheets for a rural maternity ward.%';
+
+update public.needs_requests
+set category = (select name from public.need_categories where slug = 'technology_digital'),
+    category_slug = 'technology_digital',
+    capability_slug = null,
+    details = jsonb_build_object('service_needed', 'Graphic design')
+where title like '[TEST %] Business logo and brand guide'
+  and category_slug = 'business_professional_services'
+  and specification like 'Seeking a designer for a logo and a short brand usage guide.%';
+
+update public.needs_requests
+set category = (select name from public.need_categories where slug = 'technology_digital'),
+    category_slug = 'technology_digital',
+    capability_slug = 'website_development',
+    details = jsonb_build_object('system_type', 'Website development')
+where title = '[TEST 047] Website setup for local cafe'
+  and category_slug = 'business_professional_services'
+  and specification like 'Need a simple mobile-friendly website with menu and contact details.%';
+
+update public.needs_requests
+set category = (select name from public.need_categories where slug = 'construction_building'),
+    category_slug = 'construction_building',
+    capability_slug = 'electrical_works',
+    details = jsonb_build_object('project_type', 'Electrical inspection', 'project_size', 'Rental units')
+where title like '[TEST %] Electrical inspection for rental units'
+  and category_slug = 'business_professional_services'
+  and specification like 'Need an electrician to inspect wiring and provide a safety report.%';
+
+update public.needs_requests
+set category = (select name from public.need_categories where slug = 'construction_building'),
+    category_slug = 'construction_building',
+    capability_slug = 'surveying_services',
+    details = jsonb_build_object('project_type', 'Land survey', 'project_size', 'Family plot')
+where title like '[TEST %] Land survey for family plot'
+  and category_slug = 'business_professional_services'
+  and specification like 'Looking for a licensed surveyor to mark plot boundaries.%';
+
+-- Bookkeeping posts must match the Accounting & Tax provider capability,
+-- not the generic Company Registration capability used by older seed data.
+update public.needs_requests
+set capability_slug = 'accounting_tax'
+where title like '[TEST %] Bookkeeping support for small business'
+  and category_slug = 'business_professional_services'
+  and specification like 'Need monthly bookkeeping and a simple income and expense report.%';
+
+update public.needs_requests
+set capability_slug = 'accounting_tax'
+where title like '[TEST %] Tax return preparation'
+  and category_slug = 'business_professional_services'
+  and specification like 'Need an accountant to prepare a small business tax return.%';
+
+update public.needs_requests
+set capability_slug = 'accounting_tax'
+where title like '[TEST %] Bookkeeping cleanup'
+  and category_slug = 'business_professional_services'
+  and specification like 'Need help organizing six months of receipts and sales records.%';
+
+update public.needs_requests
+set capability_slug = 'architecture_services'
+where title like '[TEST %] Architectural plan review'
+  and category_slug = 'business_professional_services'
+  and specification like 'Seeking a qualified architect to review house plans before construction.%';
+
+update public.needs_requests
+set capability_slug = 'legal_services'
+where title like '[TEST %] Employment contract review'
+  and category_slug = 'business_professional_services'
+  and specification like 'Looking for a legal professional to review a draft employment contract.%';
+
+update public.needs_requests
+set capability_slug = 'company_registration'
+where title like '[TEST %] Company registration guidance'
+  and category_slug = 'business_professional_services'
+  and specification like 'Looking for help preparing and submitting a small company registration.%';
+
+-- END MERGED FILE: 20261215130000_correct_test_047_website_need_category.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: 20261215140000_provider_activation_and_offer_plan_rules.sql
+-- ============================================================================
+
+-- Provider services with no required proof activate automatically once their
+-- identity-specific plan and remaining activation requirements are satisfied.
+-- Activation plans remain Provider for individuals and Pro for companies.
+-- Offers by any active matching service require only a paid Provider plan.
+
+create or replace function private.provider_offer_activation_status(p_capability_id uuid)
+returns jsonb language plpgsql stable security definer
+set search_path=public,private,pg_temp as $$
+declare
+  v_status jsonb;
+  v_missing jsonb;
+begin
+  v_status:=private.provider_activation_missing(p_capability_id);
+  select coalesce(jsonb_agg(to_jsonb(m.value)), '[]'::jsonb) into v_missing
+  from jsonb_array_elements_text(coalesce(v_status->'missing','[]'::jsonb)) m(value)
+  where m.value not in ('provider_subscription','pro_subscription','category_plan_not_allowed');
+  return v_status || jsonb_build_object('missing',v_missing);
+end;
+$$;
+revoke all on function private.provider_offer_activation_status(uuid) from public,anon,authenticated;
+
+create or replace function private.auto_activate_no_proof_provider_services(p_user_id uuid)
+returns void language plpgsql security definer
+set search_path=public,private,pg_temp as $$
+declare
+  v_pc public.provider_capabilities%rowtype;
+  v_status jsonb;
+  v_cfg public.provider_activation_policy%rowtype;
+  v_category text;
+  v_tier text;
+  v_cost integer;
+  v_allowance integer;
+  v_used integer;
+begin
+  if p_user_id is null then return; end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_user_id::text,846201));
+  select * into v_cfg from public.provider_activation_policy where singleton;
+  for v_pc in
+    select pc.*
+    from public.provider_capabilities pc
+    join public.need_capabilities n on n.slug=pc.capability_slug
+    where pc.user_id=p_user_id
+      and pc.identity_type is not null
+      and pc.activation_status='inactive'
+      and pc.activated_at is null
+      and n.capability_type='service'
+      and coalesce(n.verification_policy,'none')<>'required_proof'
+    order by pc.created_at,pc.id
+    for update of pc
+  loop
+    v_status:=private.provider_activation_missing(v_pc.id);
+    select n.category_slug,upper(coalesce(c.verification_tier,'B'))
+      into v_category,v_tier
+    from public.need_capabilities n
+    join public.need_categories c on c.slug=n.category_slug
+    where n.slug=v_pc.capability_slug;
+    v_cost:=coalesce((v_cfg.tier_costs->>v_tier)::integer,0);
+    v_allowance:=case when v_pc.identity_type='company'
+      then v_cfg.company_allowance else v_cfg.individual_allowance end;
+    select coalesce(sum(coalesce((v_cfg.tier_costs->>upper(coalesce(c.verification_tier,'B')))::integer,0)),0)
+      into v_used
+    from public.provider_capabilities active_pc
+    join public.need_capabilities n on n.slug=active_pc.capability_slug
+    join public.need_categories c on c.slug=n.category_slug
+    where active_pc.user_id=p_user_id and active_pc.is_active
+      and active_pc.activation_status='active'
+      and coalesce(active_pc.identity_type,(select cp.provider_type
+        from public.provider_category_profiles cp
+        where cp.user_id=active_pc.user_id and cp.category_slug=n.category_slug limit 1),'individual')=v_pc.identity_type;
+    if coalesce(v_status->'missing','[]'::jsonb)='[]'::jsonb
+       and v_cost>0 and v_used+v_cost<=v_allowance then
+      update public.provider_capabilities
+      set is_active=true,activation_status='active',activated_at=now(),
+          deactivated_at=null,deactivation_reason=null,activation_updated_at=now()
+      where id=v_pc.id;
+      insert into public.provider_activation_history(user_id,provider_capability_id,action,reason,performed_by)
+      values(p_user_id,v_pc.id,'activated','automatic_no_proof_activation',null);
+    end if;
+  end loop;
+end;
+$$;
+revoke all on function private.auto_activate_no_proof_provider_services(uuid) from public,anon,authenticated;
+
+create or replace function private.auto_activate_no_proof_service_after_capability_write()
+returns trigger language plpgsql security definer
+set search_path=public,private,pg_temp as $$
+declare v_user uuid;
+begin
+  v_user:=new.user_id;
+  if new.identity_type is not null and new.activation_status='inactive' and new.activated_at is null then
+    perform private.auto_activate_no_proof_provider_services(v_user);
+  end if;
+  return new;
+end;
+$$;
+revoke all on function private.auto_activate_no_proof_service_after_capability_write() from public,anon,authenticated;
+drop trigger if exists trg_auto_activate_no_proof_service on public.provider_capabilities;
+create trigger trg_auto_activate_no_proof_service
+after insert or update on public.provider_capabilities
+for each row execute function private.auto_activate_no_proof_service_after_capability_write();
+
+create or replace function private.auto_activate_no_proof_service_after_subscription_write()
+returns trigger language plpgsql security definer
+set search_path=public,private,pg_temp as $$
+begin
+  if tg_op<>'DELETE' and new.status::text='active'
+     and (new.expires_at is null or new.expires_at>now())
+     and new.plan::text in ('lender','provider','pro') then
+    perform private.auto_activate_no_proof_provider_services(new.user_id);
+  end if;
+  return new;
+end;
+$$;
+revoke all on function private.auto_activate_no_proof_service_after_subscription_write() from public,anon,authenticated;
+drop trigger if exists zz_auto_activate_no_proof_provider_services on public.subscriptions;
+create trigger zz_auto_activate_no_proof_provider_services
+after insert or update on public.subscriptions
+for each row execute function private.auto_activate_no_proof_service_after_subscription_write();
+
+create or replace function public.check_provider_need_offer_eligibility(p_need_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_user uuid := auth.uid();
+  v_need public.needs_requests%rowtype;
+  v_provider_country text;
+  v_cfg public.provider_activation_policy%rowtype;
+  v_pc public.provider_capabilities%rowtype;
+  v_identity text;
+  v_plan text;
+  v_status jsonb;
+  v_check jsonb;
+  v_country_check jsonb;
+  v_request_country_check jsonb;
+  v_found boolean := false;
+  v_missing jsonb := '[]'::jsonb;
+  v_reason text := 'not_registered';
+begin
+  if v_user is null then raise exception 'Authentication is required.' using errcode='42501'; end if;
+  select * into v_need from public.needs_requests where request_id=p_need_id;
+  if not found or v_need.requester_id is null
+    or coalesce(v_need.request_type,'') not in ('general','loan','forex') then
+    return jsonb_build_object('eligible',false,'reason','unavailable');
+  end if;
+  if v_need.status <> 'active' or (v_need.expires_at is not null and v_need.expires_at<=now())
+    or coalesce(v_need.admin_review_status,'clear')<>'clear' or v_need.requester_id=v_user then
+    return jsonb_build_object('eligible',false,'reason','unavailable');
+  end if;
+  select p.country into v_provider_country from public.profiles p where p.id=v_user;
+  v_plan:=private.active_provider_plan(v_user);
+  select * into v_cfg from public.provider_activation_policy where singleton;
+  for v_pc in
+    select pc.* from public.provider_capabilities pc
+      join public.need_capabilities n on n.slug=pc.capability_slug
+      join public.provider_category_profiles cp on cp.user_id=pc.user_id and cp.category_slug=n.category_slug
+    where pc.user_id=v_user and n.capability_type='service'
+      and n.category_slug=v_need.category_slug
+      and (v_need.capability_slug is null or pc.capability_slug=v_need.capability_slug)
+    order by pc.created_at
+  loop
+    v_found:=true;
+    select cp.provider_type into v_identity from public.provider_category_profiles cp
+      where cp.user_id=v_user and cp.category_slug=v_need.category_slug;
+    if not v_pc.is_active or v_pc.activation_status is distinct from 'active' then
+      v_reason:=case when v_pc.activation_status='suspended' then 'unavailable' else 'not_activated' end;
+      continue;
+    end if;
+    if v_plan not in ('lender','provider','pro') then
+      v_reason:='subscription_expired'; continue;
+    end if;
+    v_status:=private.provider_offer_activation_status(v_pc.id);
+    v_check:=private.check_verification_requirement(v_user,'need_offer',v_need.category_slug,v_pc.capability_slug);
+    v_country_check:=private.check_country_verification_requirements(v_user,v_provider_country,
+      v_need.category_slug,v_pc.capability_slug,v_identity);
+    if upper(coalesce(v_need.country,''))<>upper(coalesce(v_provider_country,'')) then
+      v_request_country_check:=private.check_country_verification_requirements(v_user,v_need.country,
+        v_need.category_slug,v_pc.capability_slug,v_identity);
+    else
+      v_request_country_check:='{"allowed":true,"missing":[]}'::jsonb;
+    end if;
+    if jsonb_array_length(v_status->'missing')=0
+      and coalesce((v_check->>'allowed')::boolean,false)
+      and coalesce((v_country_check->>'allowed')::boolean,false)
+      and coalesce((v_request_country_check->>'allowed')::boolean,false) then
+      return jsonb_build_object('eligible',true,'reason','eligible');
+    end if;
+    v_missing:=coalesce(v_status->'missing','[]'::jsonb)
+      || coalesce(v_check->'missing_requirements','[]'::jsonb)
+      || coalesce(v_country_check->'missing','[]'::jsonb)
+      || coalesce(v_request_country_check->'missing','[]'::jsonb);
+    if v_missing ?| array['provider_subscription','pro_subscription'] then
+      v_reason:='subscription_expired';
+    elsif v_missing ?| array['capability_verification','identity_verification','company_verification'] then
+      v_reason:='verification_pending';
+    elsif v_missing ? 'activation_allowance_exceeded' then
+      v_reason:='activation_limit_reached';
+    else
+      v_reason:='not_activated';
+    end if;
+  end loop;
+  if not v_found then v_reason:='not_registered'; end if;
+  return jsonb_build_object('eligible',false,'reason',v_reason,'missing',v_missing);
+end;
+$$;
+revoke all on function public.check_provider_need_offer_eligibility(uuid) from public,anon;
+grant execute on function public.check_provider_need_offer_eligibility(uuid) to authenticated;
+
+create or replace function private.require_eligible_provider_need_offer()
+returns trigger language plpgsql security definer
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_user uuid := auth.uid();
+  v_need public.needs_requests%rowtype;
+  v_provider_country text;
+  v_plan text;
+  v_capability public.provider_capabilities%rowtype;
+  v_identity text;
+  v_status jsonb;
+  v_check jsonb;
+  v_cfg public.provider_activation_policy%rowtype;
+  v_found boolean := false;
+  v_last_missing jsonb := '[]'::jsonb;
+  v_country_check jsonb;
+  v_request_country_check jsonb;
+begin
+  if v_user is null then raise exception 'Authentication is required to make an offer.' using errcode='42501'; end if;
+  if new.offer_maker_id is distinct from v_user then
+    raise exception 'An offer can only be submitted for the authenticated user.' using errcode='42501';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended(v_user::text,846201));
+  select * into v_need from public.needs_requests where request_id=new.need_id for update;
+  if not found or v_need.requester_id is null
+    or coalesce(v_need.request_type,'') not in ('general','loan','forex') then
+    raise exception 'Offers can only be made on genuine marketplace requests.' using errcode='P0201';
+  end if;
+  if v_need.status <> 'active' or (v_need.expires_at is not null and v_need.expires_at<=now())
+    or coalesce(v_need.admin_review_status,'clear')<>'clear' then
+    raise exception 'This request is expired, matched, unavailable, or under review.' using errcode='P0202';
+  end if;
+  if v_need.requester_id=v_user then raise exception 'You cannot make an offer on your own request.' using errcode='P0205'; end if;
+  if exists(select 1 from public.user_blocks b where
+      (b.blocker_id=v_user and b.blocked_id=v_need.requester_id)
+      or (b.blocker_id=v_need.requester_id and b.blocked_id=v_user)) then
+    raise exception 'You cannot participate in this request because one participant has blocked the other.' using errcode='P0207';
+  end if;
+  select p.country into v_provider_country from public.profiles p where p.id=v_user;
+  if v_need.category_slug is null
+    or not exists(select 1 from public.need_categories c where c.slug=v_need.category_slug and c.is_active)
+    or not private.category_is_enabled_for_country(v_need.category_slug,v_need.country)
+    or not private.category_is_enabled_for_country(v_need.category_slug,v_provider_country) then
+    raise exception 'This category is not enabled in the request or provider market.' using errcode='P0215';
+  end if;
+  v_plan:=private.active_provider_plan(v_user);
+  select * into v_cfg from public.provider_activation_policy where singleton;
+
+  for v_capability in
+    select pc.* from public.provider_capabilities pc
+      join public.need_capabilities n on n.slug=pc.capability_slug
+      join public.provider_category_profiles cp on cp.user_id=pc.user_id and cp.category_slug=n.category_slug
+    where pc.user_id=v_user and n.capability_type='service'
+      and pc.is_active and pc.activation_status='active'
+      and coalesce(pc.identity_type,cp.provider_type)=cp.provider_type
+      and ((v_need.capability_slug is not null and pc.capability_slug=v_need.capability_slug)
+        or (v_need.capability_slug is null and n.category_slug=v_need.category_slug))
+    order by pc.activated_at nulls last,pc.created_at
+  loop
+    v_found:=true;
+    select cp.provider_type into v_identity from public.provider_category_profiles cp
+      join public.need_capabilities n on n.category_slug=cp.category_slug
+      where cp.user_id=v_user and n.slug=v_capability.capability_slug limit 1;
+    if v_plan not in ('lender','provider','pro') then
+      v_last_missing:=jsonb_build_array('provider_subscription');
+      continue;
+    end if;
+    v_status:=private.provider_offer_activation_status(v_capability.id);
+    v_check:=private.check_verification_requirement(v_user,'need_offer',v_need.category_slug,v_capability.capability_slug);
+    v_country_check:=private.check_country_verification_requirements(v_user,v_provider_country,
+      v_need.category_slug,v_capability.capability_slug,v_identity);
+    if upper(coalesce(v_need.country,''))<>upper(coalesce(v_provider_country,'')) then
+      v_request_country_check:=private.check_country_verification_requirements(v_user,v_need.country,
+        v_need.category_slug,v_capability.capability_slug,v_identity);
+    else
+      v_request_country_check:='{"allowed":true,"missing":[]}'::jsonb;
+    end if;
+    if jsonb_array_length(v_status->'missing')=0 and coalesce((v_check->>'allowed')::boolean,false)
+      and coalesce((v_country_check->>'allowed')::boolean,false)
+      and coalesce((v_request_country_check->>'allowed')::boolean,false)
+      then
+      new.status:='pending';
+      new.accepted_at:=null;
+      new.terms_locked_at:=now();
+      return new;
+    end if;
+    v_last_missing:=coalesce(v_status->'missing','[]'::jsonb) ||
+      coalesce(v_check->'missing_requirements','[]'::jsonb) ||
+      coalesce(v_country_check->'missing','[]'::jsonb) ||
+      coalesce(v_request_country_check->'missing','[]'::jsonb);
+  end loop;
+
+  if not v_found then
+    raise exception 'An activated matching provider capability is required to make this offer.' using errcode='P0215';
+  end if;
+  raise exception 'Provider offer eligibility requirements are not satisfied: %',v_last_missing::text using errcode='P0215';
+end;
+$$;
+drop trigger if exists trg_a_provider_offer_eligibility on public.need_offers;
+create trigger trg_a_provider_offer_eligibility before insert on public.need_offers
+  for each row execute function private.require_eligible_provider_need_offer();
+revoke all on function private.require_eligible_provider_need_offer() from public,anon,authenticated;
+
+notify pgrst,'reload schema';
+
+-- END MERGED FILE: 20261215140000_provider_activation_and_offer_plan_rules.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: 20261216141500_canonical_three_category_names.sql
+-- ============================================================================
+
+-- Canonical names and slugs for the three added marketplace categories.
+
+do $$
+begin
+  if to_regclass('public.need_categories') is null then
+    raise exception 'Apply the core Need category schema before this patch.';
+  end if;
+end;
+$$;
+
+insert into public.need_categories (slug, name, icon, sort_order, is_active)
+values
+  ('domestic_household', 'Domestic & Household', '🏠', 16, false),
+  ('health_medical', 'Health & Medical', '⚕️', 17, false),
+  ('traditional_cultural', 'Traditional & Cultural', '🪘', 18, false)
+on conflict (slug) do update
+set name = excluded.name,
+    icon = excluded.icon,
+    sort_order = excluded.sort_order;
+
+do $$
+begin
+  if to_regclass('public.needs_requests') is not null then
+    update public.needs_requests as requests
+    set category = categories.name
+    from public.need_categories as categories
+    where requests.category_slug = categories.slug
+      and requests.category_slug in (
+        'domestic_household',
+        'health_medical',
+        'traditional_cultural'
+      );
+  end if;
+end;
+$$;
+
+-- END MERGED FILE: 20261216141500_canonical_three_category_names.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: 20261217170000_provider_service_registration_drafts.sql
+-- ============================================================================
+
+-- Store private, temporary provider company-registration drafts.
+begin;
+
+create schema if not exists private;
+
+create table if not exists public.provider_service_registration_drafts (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  category_slug text not null,
+  draft jsonb not null check (
+    jsonb_typeof(draft) = 'object'
+    and pg_column_size(draft) <= 65536
+  ),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  expires_at timestamptz not null default (now() + interval '7 days'),
+  primary key (user_id, category_slug)
+);
+
+create index if not exists provider_service_registration_drafts_expires_at_idx
+  on public.provider_service_registration_drafts (expires_at);
+
+alter table public.provider_service_registration_drafts enable row level security;
+
+drop policy if exists "company registration drafts: owner read"
+  on public.provider_service_registration_drafts;
+create policy "company registration drafts: owner read"
+  on public.provider_service_registration_drafts
+  for select to authenticated
+  using (user_id = auth.uid() and expires_at > now());
+
+drop policy if exists "company registration drafts: owner insert"
+  on public.provider_service_registration_drafts;
+create policy "company registration drafts: owner insert"
+  on public.provider_service_registration_drafts
+  for insert to authenticated
+  with check (user_id = auth.uid());
+
+drop policy if exists "company registration drafts: owner update"
+  on public.provider_service_registration_drafts;
+create policy "company registration drafts: owner update"
+  on public.provider_service_registration_drafts
+  for update to authenticated
+  using (user_id = auth.uid())
+  with check (user_id = auth.uid() and expires_at > now());
+
+drop policy if exists "company registration drafts: owner delete"
+  on public.provider_service_registration_drafts;
+create policy "company registration drafts: owner delete"
+  on public.provider_service_registration_drafts
+  for delete to authenticated
+  using (user_id = auth.uid());
+
+revoke all on public.provider_service_registration_drafts from public, anon;
+grant select, insert, update, delete
+  on public.provider_service_registration_drafts to authenticated;
+
+create or replace function private.stamp_provider_service_registration_draft()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if auth.uid() is not null and new.user_id is distinct from auth.uid() then
+    raise exception 'Provider registration drafts must belong to the authenticated user.'
+      using errcode = '42501';
+  end if;
+
+  if tg_op = 'UPDATE' then
+    if new.user_id is distinct from old.user_id
+       or new.category_slug is distinct from old.category_slug then
+      raise exception 'Provider registration draft ownership and category cannot change.'
+        using errcode = '42501';
+    end if;
+    new.created_at := old.created_at;
+  else
+    new.created_at := statement_timestamp();
+  end if;
+
+  new.updated_at := statement_timestamp();
+  new.expires_at := new.updated_at + interval '7 days';
+  return new;
+end;
+$$;
+
+drop trigger if exists stamp_provider_service_registration_draft
+  on public.provider_service_registration_drafts;
+create trigger stamp_provider_service_registration_draft
+  before insert or update on public.provider_service_registration_drafts
+  for each row
+  execute function private.stamp_provider_service_registration_draft();
+
+create or replace function private.expire_provider_service_registration_drafts()
+returns bigint
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_deleted bigint;
+begin
+  delete from public.provider_service_registration_drafts
+  where expires_at <= statement_timestamp();
+  get diagnostics v_deleted = row_count;
+  return v_deleted;
+end;
+$$;
+
+revoke all on function private.stamp_provider_service_registration_draft()
+  from public, anon, authenticated;
+revoke all on function private.expire_provider_service_registration_drafts()
+  from public, anon, authenticated;
+
+-- Expired drafts are hidden by RLS immediately; pg_cron physically purges them.
+do $schedule$
+declare
+  v_job_id bigint;
+  v_existing_job_id bigint;
+begin
+  if to_regnamespace('cron') is not null then
+    for v_existing_job_id in execute
+      'select jobid from cron.job where jobname = $1'
+      using 'nipanze-expire-provider-service-drafts-v1'
+    loop
+      execute 'select cron.unschedule($1)' using v_existing_job_id;
+    end loop;
+
+    execute 'select cron.schedule($1, $2, $3)'
+      into v_job_id
+      using 'nipanze-expire-provider-service-drafts-v1',
+            '15 3 * * *',
+            'select private.expire_provider_service_registration_drafts()';
+    raise notice 'Scheduled provider registration draft cleanup as pg_cron job %.',
+      v_job_id;
+  else
+    raise notice 'pg_cron is unavailable: expired drafts remain inaccessible through RLS; schedule private.expire_provider_service_registration_drafts() for physical cleanup.';
+  end if;
+end;
+$schedule$;
+
+commit;
+
+-- END MERGED FILE: 20261217170000_provider_service_registration_drafts.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_accept_offer_expiry_check.sql
+-- ============================================================================
+
+-- Run after schema.sql on existing databases. Acceptance must recheck the
+-- parent listing while holding its row lock, including its expiry deadline.
+BEGIN;
+
+CREATE OR REPLACE FUNCTION private.accept_offer_internal(
+    p_request_id  UUID,
+    p_offer_id    UUID,
+    p_borrower_id UUID,
+    p_caller_id   UUID
+)
+RETURNS UUID
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = '' AS $$
+DECLARE
+    v_listing public.loan_requests%ROWTYPE;
+    v_offer public.loan_offers%ROWTYPE;
+    v_borrower public.profiles%ROWTYPE;
+    v_lender public.profiles%ROWTYPE;
+    v_currency_code TEXT;
+    v_agreement_id UUID;
+    v_total_repayment BIGINT;
+    v_agreement_text TEXT;
+    v_snapshot JSONB;
+BEGIN
+    IF p_caller_id IS NULL OR p_caller_id != p_borrower_id THEN
+        RAISE EXCEPTION 'NIPANZE_UNAUTHORIZED: Caller is not the borrower.'
+            USING ERRCODE = 'P0021';
+    END IF;
+
+    SELECT * INTO v_listing
+    FROM public.loan_requests
+    WHERE id = p_request_id
+    FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'NIPANZE_LISTING_NOT_FOUND' USING ERRCODE = 'P0020';
+    END IF;
+    IF v_listing.borrower_id != p_borrower_id THEN
+        RAISE EXCEPTION 'NIPANZE_UNAUTHORIZED: Only the listing owner can accept a bid.'
+            USING ERRCODE = 'P0021';
+    END IF;
+    IF v_listing.status IS DISTINCT FROM 'active'
+       OR v_listing.expires_at IS NULL
+       OR v_listing.expires_at <= clock_timestamp() THEN
+        RAISE EXCEPTION 'NIPANZE_LISTING_NOT_ACTIVE_OR_EXPIRED: This listing is no longer accepting offers.'
+            USING ERRCODE = 'P0022';
+    END IF;
+
+    SELECT * INTO v_offer
+    FROM public.loan_offers
+    WHERE id = p_offer_id AND request_id = p_request_id
+    FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'NIPANZE_OFFER_NOT_FOUND' USING ERRCODE = 'P0023';
+    END IF;
+    IF v_offer.status != 'pending' THEN
+        RAISE EXCEPTION 'NIPANZE_OFFER_NOT_PENDING: This bid is no longer available.'
+            USING ERRCODE = 'P0024';
+    END IF;
+
+    SELECT * INTO v_borrower FROM public.profiles WHERE id = p_borrower_id;
+    SELECT * INTO v_lender FROM public.profiles WHERE id = v_offer.lender_id;
+    SELECT currency_code INTO v_currency_code
+    FROM public.countries
+    WHERE code = v_listing.country;
+
+    v_total_repayment :=
+        ROUND(v_offer.offer_amount * (1 + (v_offer.interest_rate_pct / 100.0)))::BIGINT;
+
+    v_snapshot := JSONB_BUILD_OBJECT(
+        'request_id', p_request_id,
+        'offer_id', p_offer_id,
+        'borrower_id', p_borrower_id,
+        'lender_id', v_offer.lender_id,
+        'country', v_listing.country,
+        'currency_code', v_currency_code,
+        'loan_amount', v_offer.offer_amount,
+        'interest_rate_pct', v_offer.interest_rate_pct,
+        'total_repayment_amount', v_total_repayment,
+        'repayment_frequency', v_offer.repayment_frequency,
+        'installment_amount', v_offer.installment_amount,
+        'repayment_period', v_listing.duration_months,
+        'late_fee_pct', v_offer.late_fee_pct,
+        'late_fee_rule', 'Late fee applies only to missed installment amount, not total balance.',
+        'start_date', CURRENT_DATE,
+        'end_date', CURRENT_DATE + (v_listing.duration_months || ' months')::INTERVAL,
+        'duration_months', v_listing.duration_months,
+        'legal_disclaimer', 'Nipanze provides this agreement for convenience only. The final obligation is solely between borrower and lender. Nipanze does not enforce repayment or hold funds.',
+        'locked_at', NOW()
+    );
+
+    v_agreement_text := public.fn_generate_locked_contract_text(
+        v_borrower.full_name,
+        v_lender.full_name,
+        v_offer.offer_amount,
+        v_offer.interest_rate_pct,
+        v_total_repayment,
+        v_offer.repayment_frequency,
+        v_offer.installment_amount,
+        v_listing.duration_months,
+        v_offer.late_fee_pct,
+        v_currency_code
+    );
+
+    UPDATE public.loan_offers
+    SET status = 'accepted', accepted_at = NOW()
+    WHERE id = p_offer_id;
+
+    UPDATE public.loan_offers
+    SET status = 'rejected', updated_at = NOW()
+    WHERE request_id = p_request_id
+      AND id != p_offer_id
+      AND status = 'pending';
+
+    UPDATE public.loan_requests
+    SET status = 'contracted', contracted_at = NOW()
+    WHERE id = p_request_id;
+
+    INSERT INTO public.agreements (
+        offer_id,
+        request_id,
+        repayment_frequency,
+        repayment_amount,
+        repayment_period,
+        total_repayment_amount,
+        late_payment_penalty_pct,
+        agreement_text,
+        agreement_snapshot,
+        status,
+        borrower_agreed_at,
+        lender_agreed_at,
+        locked_at
+    )
+    VALUES (
+        p_offer_id,
+        p_request_id,
+        v_offer.repayment_frequency::public.repayment_frequency_enum,
+        v_offer.installment_amount,
+        v_listing.duration_months,
+        v_total_repayment,
+        v_offer.late_fee_pct,
+        v_agreement_text,
+        v_snapshot,
+        'locked'::public.agreement_status_enum,
+        NOW(),
+        NOW(),
+        NOW()
+    )
+    ON CONFLICT (offer_id) DO UPDATE
+       SET repayment_period = EXCLUDED.repayment_period,
+           total_repayment_amount = EXCLUDED.total_repayment_amount,
+           agreement_text = EXCLUDED.agreement_text,
+           agreement_snapshot = EXCLUDED.agreement_snapshot,
+           status = 'locked'::public.agreement_status_enum,
+           borrower_agreed_at = COALESCE(public.agreements.borrower_agreed_at, NOW()),
+           lender_agreed_at = COALESCE(public.agreements.lender_agreed_at, NOW()),
+           locked_at = COALESCE(public.agreements.locked_at, NOW())
+    RETURNING id INTO v_agreement_id;
+
+    INSERT INTO public.notifications (user_id, type, title, body, request_id, offer_id)
+    VALUES
+        (p_borrower_id, 'agreement_locked', 'Contract generated',
+         'Your selected bid is locked into a contract. Unlock contact details to connect.',
+         p_request_id, p_offer_id),
+        (v_offer.lender_id, 'agreement_locked', 'Contract generated',
+         'Your bid was accepted and locked into a contract. Contact unlock is now available.',
+         p_request_id, p_offer_id);
+
+    INSERT INTO public.audit_logs (user_id, event_type, entity_type, entity_id, action, new_values)
+    VALUES
+        (p_borrower_id, 'offer_accepted', 'loan_offers', p_offer_id, 'accept_offer', v_snapshot),
+        (p_borrower_id, 'agreement_locked', 'agreements', v_agreement_id, 'generate_locked_contract', v_snapshot);
+
+    RETURN v_agreement_id;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION private.accept_offer_internal(uuid, uuid, uuid, uuid)
+  TO authenticated, service_role;
+
+COMMIT;
+
+-- END MERGED FILE: patch_accept_offer_expiry_check.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_add_profile_preferred_locale.sql
+-- ============================================================================
+
+alter table public.profiles
+  add column if not exists preferred_locale varchar(5);
+
+comment on column public.profiles.preferred_locale is
+  'User-selected application locale (for example en, sw, fr, rw, ar, am, or so).';
+
+-- END MERGED FILE: patch_add_profile_preferred_locale.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_admin_moderation.sql
+-- ============================================================================
+
+-- Persistent admin-review flags for loan and forex requests.
+
+DO $$
+BEGIN
+    IF to_regclass('public.loan_requests') IS NULL
+       OR to_regclass('public.forex_requests') IS NULL THEN
+        RAISE EXCEPTION 'Apply the loan and forex schema before the admin moderation patch.';
+    END IF;
+END;
+$$;
+
+ALTER TABLE public.loan_requests
+    ADD COLUMN IF NOT EXISTS admin_review_status TEXT NOT NULL DEFAULT 'clear',
+    ADD COLUMN IF NOT EXISTS admin_review_note TEXT,
+    ADD COLUMN IF NOT EXISTS admin_reviewed_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS admin_reviewed_at TIMESTAMPTZ;
+
+ALTER TABLE public.forex_requests
+    ADD COLUMN IF NOT EXISTS admin_review_status TEXT NOT NULL DEFAULT 'clear',
+    ADD COLUMN IF NOT EXISTS admin_review_note TEXT,
+    ADD COLUMN IF NOT EXISTS admin_reviewed_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS admin_reviewed_at TIMESTAMPTZ;
+
+ALTER TABLE public.loan_requests
+    DROP CONSTRAINT IF EXISTS chk_loan_requests_admin_review_status,
+    ADD CONSTRAINT chk_loan_requests_admin_review_status
+        CHECK (admin_review_status IN ('clear', 'review'));
+
+ALTER TABLE public.forex_requests
+    DROP CONSTRAINT IF EXISTS chk_forex_requests_admin_review_status,
+    ADD CONSTRAINT chk_forex_requests_admin_review_status
+        CHECK (admin_review_status IN ('clear', 'review'));
+
+CREATE INDEX IF NOT EXISTS idx_loan_requests_admin_review
+    ON public.loan_requests(admin_review_status, listed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_forex_requests_admin_review
+    ON public.forex_requests(admin_review_status, listed_at DESC);
+
+-- END MERGED FILE: patch_admin_moderation.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_category_market_control.sql
+-- ============================================================================
+
+-- Category tiers, plan access, and per-market category availability.
+
+BEGIN;
+
+DO $$
+BEGIN
+  IF to_regclass('public.need_categories') IS NULL
+     OR to_regclass('public.need_capabilities') IS NULL
+     OR to_regclass('public.countries') IS NULL
+     OR to_regclass('public.profiles') IS NULL
+     OR to_regclass('public.subscriptions') IS NULL
+     OR to_regclass('public.verification_requirements') IS NULL
+     OR to_regclass('public.audit_logs') IS NULL
+     OR to_regclass('public.needs_requests') IS NULL
+     OR to_regclass('public.need_offers') IS NULL
+     OR to_regclass('public.provider_capabilities') IS NULL
+     OR to_regclass('public.trust_aggregates') IS NULL
+     OR to_regclass('public.kyc_verifications') IS NULL
+     OR to_regclass('public.user_blocks') IS NULL
+     OR to_regprocedure('private.is_admin()') IS NULL THEN
+    RAISE EXCEPTION 'Apply the core category, marketplace, market, profile, subscription, verification, trust, and audit schemas first.';
+  END IF;
+END;
+$$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'need_categories'
+      AND column_name = 'verification_tier'
+  ) THEN
+    ALTER TABLE public.need_categories
+      ADD COLUMN verification_tier TEXT NOT NULL DEFAULT 'B';
+
+    WITH tier_rules(category_slug, verification_tier) AS (
+      VALUES
+        ('marketing_promotion', 'A'),
+        ('photo_video_music_talent', 'A'),
+        ('photo_video_talent', 'A'),
+        ('music_video', 'A'),
+        ('beauty_fashion_styling', 'A'),
+        ('beauty_fashion', 'A'),
+        ('events_production', 'A'),
+        ('events_celebrations', 'A'),
+        ('weddings_celebrations', 'A'),
+        ('domestic_household', 'A'),
+        ('traditional_cultural', 'A'),
+        ('education_training', 'A'),
+        ('business_professional_services', 'B'),
+        ('technology_digital', 'B'),
+        ('construction_building', 'B'),
+        ('machinery_equipment', 'B'),
+        ('transport_logistics', 'B'),
+        ('agriculture_agribusiness', 'B'),
+        ('energy_utilities', 'B'),
+        ('procurement_sourcing', 'B'),
+        ('pets_animal_services', 'B'),
+        ('financial_services', 'C'),
+        ('investment_services', 'C'),
+        ('investment_opportunities', 'C'),
+        ('forex_money_services', 'C'),
+        ('savings_cooperatives', 'C'),
+        ('property_real_estate', 'C'),
+        ('health_medical', 'C'),
+        ('travel_international', 'C'),
+        ('business_investment', 'C')
+    )
+    UPDATE public.need_categories AS category
+    SET verification_tier = tier_rules.verification_tier
+    FROM tier_rules
+    WHERE category.slug = tier_rules.category_slug;
+  END IF;
+END;
+$$;
+
+ALTER TABLE public.need_categories
+  DROP CONSTRAINT IF EXISTS chk_need_categories_verification_tier,
+  ADD CONSTRAINT chk_need_categories_verification_tier
+    CHECK (verification_tier IN ('A', 'B', 'C'));
+
+ALTER TABLE public.need_categories
+  ADD COLUMN IF NOT EXISTS allowed_plans TEXT[] NOT NULL
+    DEFAULT ARRAY['free', 'lender', 'pro']::TEXT[];
+
+ALTER TABLE public.need_categories
+  DROP CONSTRAINT IF EXISTS chk_need_categories_allowed_plans,
+  ADD CONSTRAINT chk_need_categories_allowed_plans
+    CHECK (allowed_plans <@ ARRAY['free', 'lender', 'pro']::TEXT[]);
+
+CREATE TABLE IF NOT EXISTS public.need_category_country_settings (
+  country_code TEXT NOT NULL REFERENCES public.countries(code) ON DELETE CASCADE,
+  category_slug TEXT NOT NULL REFERENCES public.need_categories(slug) ON DELETE CASCADE,
+  is_enabled BOOLEAN NOT NULL,
+  updated_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (country_code, category_slug)
+);
+
+ALTER TABLE public.need_category_country_settings ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Admins can view category market settings" ON public.need_category_country_settings;
+CREATE POLICY "Admins can view category market settings"
+  ON public.need_category_country_settings FOR SELECT TO authenticated
+  USING (private.is_admin());
+GRANT SELECT ON public.need_category_country_settings TO authenticated;
+
+ALTER TABLE public.provider_capabilities
+  ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
+
+CREATE OR REPLACE FUNCTION private.category_is_enabled_for_country(
+  p_category_slug TEXT,
+  p_country_code TEXT
+)
+RETURNS BOOLEAN
+LANGUAGE SQL
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.countries country
+    WHERE country.code = UPPER(p_country_code)
+      AND country.is_active = TRUE
+      AND COALESCE((
+        SELECT setting.is_enabled
+        FROM public.need_category_country_settings setting
+        WHERE setting.country_code = country.code
+          AND setting.category_slug = p_category_slug
+      ), TRUE)
+  );
+$$;
+GRANT EXECUTE ON FUNCTION private.category_is_enabled_for_country(TEXT, TEXT) TO anon, authenticated;
+
+CREATE OR REPLACE FUNCTION private.category_plan_is_allowed(
+  p_category_slug TEXT,
+  p_plan TEXT
+)
+RETURNS BOOLEAN
+LANGUAGE SQL
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.need_categories category
+    WHERE category.slug = p_category_slug
+      AND COALESCE(p_plan, 'free') = ANY(category.allowed_plans)
+  );
+$$;
+GRANT EXECUTE ON FUNCTION private.category_plan_is_allowed(TEXT, TEXT) TO anon, authenticated;
+
+CREATE OR REPLACE FUNCTION private.user_subscription_plan(p_user_id UUID)
+RETURNS TEXT
+LANGUAGE SQL
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT COALESCE((
+    SELECT subscription.plan::TEXT
+    FROM public.subscriptions subscription
+    WHERE subscription.user_id = p_user_id
+      AND subscription.status = 'active'
+      AND (subscription.expires_at IS NULL OR subscription.expires_at > NOW())
+    ORDER BY subscription.created_at DESC
+    LIMIT 1
+  ), 'free');
+$$;
+GRANT EXECUTE ON FUNCTION private.user_subscription_plan(UUID) TO anon, authenticated;
+
+DROP POLICY IF EXISTS "Categories are viewable by everyone" ON public.need_categories;
+DROP POLICY IF EXISTS "Categories are viewable by active market users" ON public.need_categories;
+CREATE POLICY "Categories are viewable by active market users"
+  ON public.need_categories FOR SELECT
+  USING (
+    private.is_admin()
+    OR (
+      is_active
+      AND private.category_is_enabled_for_country(
+        slug,
+        (SELECT profile.country FROM public.profiles profile WHERE profile.id = auth.uid())
+      )
+      AND private.category_plan_is_allowed(
+        slug,
+        private.user_subscription_plan(auth.uid())
+      )
+    )
+  );
+
+DROP POLICY IF EXISTS "Capabilities are viewable by everyone" ON public.need_capabilities;
+DROP POLICY IF EXISTS "Capabilities are viewable by active market users" ON public.need_capabilities;
+CREATE POLICY "Capabilities are viewable by active market users"
+  ON public.need_capabilities FOR SELECT
+  USING (
+    private.is_admin()
+    OR (
+      is_active
+      AND EXISTS (
+        SELECT 1
+        FROM public.need_categories category
+        WHERE category.slug = category_slug
+          AND category.is_active
+          AND private.category_is_enabled_for_country(
+            category.slug,
+            (SELECT profile.country FROM public.profiles profile WHERE profile.id = auth.uid())
+          )
+          AND private.category_plan_is_allowed(
+            category.slug,
+            private.user_subscription_plan(auth.uid())
+          )
+      )
+    )
+  );
+
+CREATE OR REPLACE FUNCTION private.provider_service_is_market_visible(
+  p_capability_slug TEXT,
+  p_provider_id UUID,
+  p_viewer_id UUID
+)
+RETURNS BOOLEAN
+LANGUAGE PLPGSQL
+STABLE
+SECURITY DEFINER
+SET search_path = public, private, pg_temp
+AS $$
+DECLARE
+  v_category_slug TEXT;
+  v_provider_country TEXT;
+  v_provider_plan TEXT;
+  v_viewer_country TEXT;
+  v_viewer_plan TEXT;
+BEGIN
+  SELECT capability.category_slug, provider.country,
+         private.user_subscription_plan(provider.id)
+  INTO v_category_slug, v_provider_country, v_provider_plan
+  FROM public.need_capabilities capability
+  JOIN public.need_categories category ON category.slug = capability.category_slug
+  JOIN public.profiles provider ON provider.id = p_provider_id
+  WHERE capability.slug = p_capability_slug
+    AND capability.is_active
+    AND category.is_active;
+
+  IF NOT FOUND
+     OR NOT private.category_is_enabled_for_country(v_category_slug, v_provider_country)
+     OR NOT private.category_plan_is_allowed(v_category_slug, v_provider_plan) THEN
+    RETURN FALSE;
+  END IF;
+
+  IF p_viewer_id IS NULL THEN
+    RETURN private.category_plan_is_allowed(v_category_slug, 'free');
+  END IF;
+
+  SELECT country, private.user_subscription_plan(id)
+  INTO v_viewer_country, v_viewer_plan
+  FROM public.profiles
+  WHERE id = p_viewer_id;
+
+  RETURN private.category_is_enabled_for_country(v_category_slug, v_viewer_country)
+    AND private.category_plan_is_allowed(v_category_slug, v_viewer_plan);
+END;
+$$;
+GRANT EXECUTE ON FUNCTION private.provider_service_is_market_visible(TEXT, UUID, UUID)
+  TO anon, authenticated;
+
+DROP POLICY IF EXISTS "Provider capabilities viewable by all" ON public.provider_capabilities;
+DROP POLICY IF EXISTS "Provider capabilities visible for active market categories" ON public.provider_capabilities;
+CREATE POLICY "Provider capabilities visible for active market categories"
+  ON public.provider_capabilities FOR SELECT
+  USING (
+    private.is_admin()
+    OR (
+      is_active
+      AND private.provider_service_is_market_visible(capability_slug, user_id, auth.uid())
+    )
+  );
+
+DROP FUNCTION IF EXISTS public.get_public_need_categories(TEXT);
+CREATE FUNCTION public.get_public_need_categories(p_country_code TEXT)
+RETURNS TABLE (
+  slug TEXT,
+  name TEXT,
+  icon TEXT,
+  sort_order INTEGER,
+  verification_tier TEXT,
+  allowed_plans TEXT[]
+)
+LANGUAGE SQL
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT category.slug, category.name, category.icon, category.sort_order,
+         category.verification_tier, category.allowed_plans
+  FROM public.need_categories category
+  WHERE category.is_active
+    AND private.category_is_enabled_for_country(category.slug, p_country_code)
+    AND (
+      private.is_admin()
+      OR private.category_plan_is_allowed(
+        category.slug,
+        private.user_subscription_plan(auth.uid())
+      )
+    )
+  ORDER BY category.sort_order, category.name;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.get_public_need_categories(TEXT) TO anon, authenticated;
+
+CREATE OR REPLACE VIEW public.v_needs_listings AS
+SELECT
+  nr.request_id,
+  nr.title,
+  nr.specification,
+  nr.category_slug,
+  nc.name AS category,
+  nc.icon AS category_icon,
+  nr.capability_slug,
+  nr.details,
+  nr.budget,
+  nr.currency,
+  nr.location,
+  nr.country,
+  nr.urgency,
+  nr.status,
+  nr.number_of_offers,
+  CASE
+    WHEN nr.number_of_offers = 0 THEN 'no_offers'
+    WHEN nr.number_of_offers BETWEEN 1 AND 2 THEN 'low_coverage'
+    WHEN nr.number_of_offers BETWEEN 3 AND 5 THEN 'good_coverage'
+    ELSE 'high_coverage'
+  END AS offer_coverage_tier,
+  nr.expires_at,
+  CASE
+    WHEN nr.expires_at <= NOW() THEN 'Expired'
+    WHEN nr.expires_at - NOW() < INTERVAL '1 day' THEN
+      CONCAT(EXTRACT(HOUR FROM (nr.expires_at - NOW()))::INT, 'h left')
+    ELSE
+      CONCAT(EXTRACT(DAY FROM (nr.expires_at - NOW()))::INT, 'd left')
+  END AS time_remaining,
+  nr.listed_at,
+  nr.created_at,
+  COALESCE(k.status = 'approved', nr.trust_is_verified) AS trust_is_verified,
+  COALESCE(p.phone_verified_at IS NOT NULL, FALSE) AS trust_phone_verified,
+  ta.rating_avg AS trust_rating_avg,
+  ta.review_count AS trust_review_count,
+  ta.completed_deals_count AS trust_completed_deals_count,
+  COALESCE(ta.completed_deals_count > 1, FALSE) AS trust_is_repeat_participant,
+  nr.request_type
+FROM public.needs_requests nr
+LEFT JOIN public.need_categories nc ON nc.slug = nr.category_slug
+LEFT JOIN public.profiles p ON p.id = nr.requester_id
+LEFT JOIN public.kyc_verifications k ON k.user_id = nr.requester_id
+LEFT JOIN public.trust_aggregates ta ON ta.user_id = nr.requester_id
+WHERE nr.status = 'active'
+  AND (nr.expires_at IS NULL OR nr.expires_at > NOW())
+  AND (
+    nr.category_slug IS NULL
+    OR EXISTS (
+      SELECT 1
+      FROM public.need_categories category
+      WHERE category.slug = nr.category_slug
+        AND category.is_active
+        AND private.category_is_enabled_for_country(category.slug, nr.country)
+        AND private.category_plan_is_allowed(
+          category.slug,
+          private.user_subscription_plan(p.id)
+        )
+        AND (
+          private.is_admin()
+          OR private.category_plan_is_allowed(
+            category.slug,
+            private.user_subscription_plan(auth.uid())
+          )
+        )
+    )
+  )
+  AND (
+    auth.uid() IS NULL
+    OR (
+      nr.requester_id IS DISTINCT FROM auth.uid()
+      AND NOT EXISTS (
+        SELECT 1
+        FROM public.user_blocks block
+        WHERE (
+          (block.blocker_id = auth.uid() AND block.blocked_id = nr.requester_id)
+          OR (block.blocker_id = nr.requester_id AND block.blocked_id = auth.uid())
+        )
+        AND block.created_at <= nr.listed_at::TIMESTAMP
+      )
+    )
+  );
+
+CREATE OR REPLACE VIEW public.v_provider_badges AS
+SELECT
+  pc.user_id,
+  pc.capability_slug,
+  nc.name AS capability_name,
+  nc.category_slug,
+  category.name AS category_name,
+  category.icon AS category_icon,
+  pc.verification_level,
+  COALESCE(k.status = 'approved', FALSE) AS kyc_verified,
+  p.phone_verified_at IS NOT NULL AS phone_verified
+FROM public.provider_capabilities pc
+JOIN public.need_capabilities nc ON nc.slug = pc.capability_slug
+JOIN public.need_categories category ON category.slug = nc.category_slug
+JOIN public.profiles p ON p.id = pc.user_id
+LEFT JOIN public.kyc_verifications k ON k.user_id = pc.user_id
+WHERE category.is_active
+  AND nc.is_active
+  AND pc.is_active
+  AND private.category_is_enabled_for_country(category.slug, p.country)
+  AND private.category_plan_is_allowed(
+    category.slug,
+    private.user_subscription_plan(p.id)
+  )
+  AND (
+    private.is_admin()
+    OR private.category_plan_is_allowed(
+      category.slug,
+      private.user_subscription_plan(auth.uid())
+    )
+  )
+  AND (
+    auth.uid() IS NULL
+    OR private.category_is_enabled_for_country(
+      category.slug,
+      (SELECT profile.country FROM public.profiles profile WHERE profile.id = auth.uid())
+    )
+  );
+
+CREATE OR REPLACE FUNCTION private.enforce_need_offer_category_market()
+RETURNS TRIGGER
+LANGUAGE PLPGSQL
+SECURITY DEFINER
+SET search_path = public, private, pg_temp
+AS $$
+DECLARE
+  v_category_slug TEXT;
+  v_country_code TEXT;
+  v_plan TEXT;
+BEGIN
+  SELECT request.category_slug, request.country,
+         private.user_subscription_plan(profile.id)
+  INTO v_category_slug, v_country_code, v_plan
+  FROM public.needs_requests request
+  JOIN public.profiles profile ON profile.id = NEW.offer_maker_id
+  WHERE request.request_id = NEW.need_id;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Need request not found.'
+      USING ERRCODE = 'P0201';
+  END IF;
+  IF v_category_slug IS NOT NULL AND NOT EXISTS (
+    SELECT 1
+    FROM public.need_categories category
+    WHERE category.slug = v_category_slug
+      AND category.is_active
+      AND private.category_is_enabled_for_country(category.slug, v_country_code)
+      AND private.category_plan_is_allowed(category.slug, v_plan)
+  ) THEN
+    RAISE EXCEPTION 'This category is not available for offers in market %.', v_country_code
+      USING ERRCODE = '23514';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS zz_enforce_need_offer_category_market ON public.need_offers;
+CREATE TRIGGER zz_enforce_need_offer_category_market
+  BEFORE INSERT OR UPDATE OF need_id, offer_maker_id ON public.need_offers
+  FOR EACH ROW
+  EXECUTE FUNCTION private.enforce_need_offer_category_market();
+
+CREATE OR REPLACE FUNCTION private.enforce_need_category_market()
+RETURNS TRIGGER
+LANGUAGE PLPGSQL
+SECURITY DEFINER
+SET search_path = public, private, pg_temp
+AS $$
+DECLARE
+  v_plan TEXT;
+BEGIN
+  IF NEW.category_slug IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT private.user_subscription_plan(profile.id)
+  INTO v_plan
+  FROM public.profiles profile
+  WHERE profile.id = NEW.requester_id;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM public.need_categories category
+    WHERE category.slug = NEW.category_slug
+      AND category.is_active
+      AND private.category_is_enabled_for_country(category.slug, NEW.country)
+      AND private.category_plan_is_allowed(category.slug, v_plan)
+  ) THEN
+    RAISE EXCEPTION 'Category % is not available for posting in market %.',
+      NEW.category_slug, NEW.country
+      USING ERRCODE = '23514';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS zz_enforce_need_category_market ON public.needs_requests;
+CREATE TRIGGER zz_enforce_need_category_market
+  BEFORE INSERT OR UPDATE OF category_slug, country, requester_id ON public.needs_requests
+  FOR EACH ROW
+  EXECUTE FUNCTION private.enforce_need_category_market();
+
+CREATE OR REPLACE FUNCTION private.enforce_provider_service_category_market()
+RETURNS TRIGGER
+LANGUAGE PLPGSQL
+SECURITY DEFINER
+SET search_path = public, private, pg_temp
+AS $$
+DECLARE
+  v_category_slug TEXT;
+  v_country_code TEXT;
+  v_plan TEXT;
+BEGIN
+  IF NEW.is_active IS FALSE THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT capability.category_slug, profile.country,
+         private.user_subscription_plan(profile.id)
+  INTO v_category_slug, v_country_code, v_plan
+  FROM public.need_capabilities capability
+  JOIN public.need_categories category ON category.slug = capability.category_slug
+  JOIN public.profiles profile ON profile.id = NEW.user_id
+  WHERE capability.slug = NEW.capability_slug
+    AND capability.is_active
+    AND category.is_active;
+
+  IF NOT FOUND
+     OR NOT private.category_is_enabled_for_country(v_category_slug, v_country_code)
+     OR NOT private.category_plan_is_allowed(v_category_slug, v_plan) THEN
+    RAISE EXCEPTION 'Provider service category for capability % is not available in the provider market.',
+      NEW.capability_slug
+      USING ERRCODE = '23514';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS zz_enforce_provider_service_category_market ON public.provider_capabilities;
+CREATE TRIGGER zz_enforce_provider_service_category_market
+  BEFORE INSERT OR UPDATE OF capability_slug, user_id, is_active ON public.provider_capabilities
+  FOR EACH ROW
+  EXECUTE FUNCTION private.enforce_provider_service_category_market();
+
+CREATE OR REPLACE FUNCTION private.set_category_verification_requirement(
+  p_category_slug TEXT,
+  p_identity_required BOOLEAN
+)
+RETURNS VOID
+LANGUAGE PLPGSQL
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_has_provider_type BOOLEAN;
+  v_updated_rows INTEGER;
+BEGIN
+  SELECT EXISTS (
+    SELECT 1
+    FROM pg_attribute
+    WHERE attrelid = 'public.verification_requirements'::REGCLASS
+      AND attname = 'provider_type'
+      AND NOT attisdropped
+  )
+  INTO v_has_provider_type;
+
+  IF v_has_provider_type THEN
+    EXECUTE $query$
+      UPDATE public.verification_requirements
+      SET identity_required = $2,
+          phone_required = TRUE,
+          is_active = TRUE,
+          updated_at = NOW()
+      WHERE scope_type = 'category'
+        AND scope_id = $1
+        AND provider_type = 'both'
+    $query$
+    USING p_category_slug, p_identity_required;
+    GET DIAGNOSTICS v_updated_rows = ROW_COUNT;
+
+    IF v_updated_rows = 0 THEN
+      EXECUTE $query$
+        INSERT INTO public.verification_requirements (
+          scope_type, scope_id, provider_type, identity_required, phone_required,
+          provider_verification_required, evidence_requirements, is_active
+        )
+        SELECT 'category', $1, 'both', $2, TRUE, FALSE, '[]'::JSONB, TRUE
+        WHERE NOT EXISTS (
+          SELECT 1
+          FROM public.verification_requirements
+          WHERE scope_type = 'category'
+            AND scope_id = $1
+            AND provider_type = 'both'
+        )
+      $query$
+      USING p_category_slug, p_identity_required;
+    END IF;
+  ELSE
+    UPDATE public.verification_requirements
+    SET identity_required = p_identity_required,
+        phone_required = TRUE,
+        is_active = TRUE,
+        updated_at = NOW()
+    WHERE scope_type = 'category'
+      AND scope_id = p_category_slug;
+    GET DIAGNOSTICS v_updated_rows = ROW_COUNT;
+
+    IF v_updated_rows = 0 THEN
+      INSERT INTO public.verification_requirements (
+        scope_type, scope_id, identity_required, phone_required,
+        provider_verification_required, evidence_requirements, is_active
+      )
+      SELECT 'category', p_category_slug, p_identity_required, TRUE, FALSE, '[]'::JSONB, TRUE
+      WHERE NOT EXISTS (
+        SELECT 1
+        FROM public.verification_requirements
+        WHERE scope_type = 'category'
+          AND scope_id = p_category_slug
+      );
+    END IF;
+  END IF;
+END;
+$$;
+DO $$
+DECLARE
+  v_category RECORD;
+BEGIN
+  FOR v_category IN
+    SELECT slug, verification_tier
+    FROM public.need_categories
+  LOOP
+    PERFORM private.set_category_verification_requirement(
+      v_category.slug,
+      v_category.verification_tier <> 'A'
+    );
+  END LOOP;
+END;
+$$;
+
+DROP FUNCTION IF EXISTS public.admin_update_need_category_control(UUID, TEXT, TEXT, BOOLEAN);
+CREATE OR REPLACE FUNCTION public.admin_update_need_category_control(
+  p_admin_id UUID,
+  p_slug TEXT,
+  p_verification_tier TEXT DEFAULT NULL,
+  p_is_active BOOLEAN DEFAULT NULL,
+  p_allowed_plans TEXT[] DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE PLPGSQL
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_before public.need_categories%ROWTYPE;
+  v_after public.need_categories%ROWTYPE;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE id = p_admin_id AND is_admin = TRUE
+  ) THEN
+    RAISE EXCEPTION 'Unauthorized: admin access required' USING ERRCODE = '42501';
+  END IF;
+  IF p_verification_tier IS NULL AND p_is_active IS NULL AND p_allowed_plans IS NULL THEN
+    RAISE EXCEPTION 'Provide a tier, active-state, or plan-access update.';
+  END IF;
+  IF p_verification_tier IS NOT NULL AND p_verification_tier NOT IN ('A', 'B', 'C') THEN
+    RAISE EXCEPTION 'Tier must be A, B, or C.';
+  END IF;
+  IF p_allowed_plans IS NOT NULL
+     AND NOT (p_allowed_plans <@ ARRAY['free', 'lender', 'pro']::TEXT[]) THEN
+    RAISE EXCEPTION 'Allowed plans must contain only Free, Provider, and Pro.';
+  END IF;
+
+  SELECT * INTO v_before
+  FROM public.need_categories
+  WHERE slug = p_slug
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Category not found.';
+  END IF;
+
+  UPDATE public.need_categories
+  SET verification_tier = COALESCE(p_verification_tier, verification_tier),
+      is_active = COALESCE(p_is_active, is_active),
+      allowed_plans = COALESCE(p_allowed_plans, allowed_plans)
+  WHERE slug = p_slug
+  RETURNING * INTO v_after;
+
+  IF p_verification_tier IS NOT NULL THEN
+    PERFORM private.set_category_verification_requirement(
+      p_slug,
+      p_verification_tier <> 'A'
+    );
+  END IF;
+
+  INSERT INTO public.audit_logs (
+    user_id, event_type, entity_type, entity_id, action, old_values, new_values
+  )
+  VALUES (
+    p_admin_id,
+    'admin_action',
+    'need_categories',
+    NULL,
+    'update_category_control',
+    JSONB_BUILD_OBJECT(
+      'slug', v_before.slug,
+      'verification_tier', v_before.verification_tier,
+      'is_active', v_before.is_active,
+      'allowed_plans', v_before.allowed_plans
+    ),
+    JSONB_BUILD_OBJECT(
+      'slug', v_after.slug,
+      'verification_tier', v_after.verification_tier,
+      'is_active', v_after.is_active,
+      'allowed_plans', v_after.allowed_plans
+    )
+  );
+
+  RETURN JSONB_BUILD_OBJECT(
+    'slug', v_after.slug,
+    'verification_tier', v_after.verification_tier,
+    'is_active', v_after.is_active,
+    'allowed_plans', v_after.allowed_plans
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.admin_set_need_category_country(
+  p_admin_id UUID,
+  p_country_code TEXT,
+  p_category_slug TEXT,
+  p_is_enabled BOOLEAN
+)
+RETURNS JSONB
+LANGUAGE PLPGSQL
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_before BOOLEAN;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE id = p_admin_id AND is_admin = TRUE
+  ) THEN
+    RAISE EXCEPTION 'Unauthorized: admin access required' USING ERRCODE = '42501';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.countries WHERE code = UPPER(p_country_code)) THEN
+    RAISE EXCEPTION 'Country not found.';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.need_categories WHERE slug = p_category_slug) THEN
+    RAISE EXCEPTION 'Category not found.';
+  END IF;
+
+  SELECT is_enabled INTO v_before
+  FROM public.need_category_country_settings
+  WHERE country_code = UPPER(p_country_code) AND category_slug = p_category_slug;
+
+  IF p_is_enabled IS NULL THEN
+    DELETE FROM public.need_category_country_settings
+    WHERE country_code = UPPER(p_country_code) AND category_slug = p_category_slug;
+  ELSE
+    INSERT INTO public.need_category_country_settings (
+      country_code, category_slug, is_enabled, updated_by, updated_at
+    )
+    VALUES (UPPER(p_country_code), p_category_slug, p_is_enabled, p_admin_id, NOW())
+    ON CONFLICT (country_code, category_slug) DO UPDATE SET
+      is_enabled = EXCLUDED.is_enabled,
+      updated_by = EXCLUDED.updated_by,
+      updated_at = NOW();
+  END IF;
+
+  INSERT INTO public.audit_logs (
+    user_id, event_type, entity_type, entity_id, action, old_values, new_values
+  )
+  VALUES (
+    p_admin_id,
+    'admin_action',
+    'need_category_country_settings',
+    NULL,
+    'update_category_country_availability',
+    JSONB_BUILD_OBJECT(
+      'country_code', UPPER(p_country_code),
+      'category_slug', p_category_slug,
+      'is_enabled', v_before
+    ),
+    JSONB_BUILD_OBJECT(
+      'country_code', UPPER(p_country_code),
+      'category_slug', p_category_slug,
+      'is_enabled', p_is_enabled
+    )
+  );
+
+  RETURN JSONB_BUILD_OBJECT(
+    'country_code', UPPER(p_country_code),
+    'category_slug', p_category_slug,
+    'is_enabled', p_is_enabled
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_update_need_category_control(UUID, TEXT, TEXT, BOOLEAN, TEXT[]) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.admin_set_need_category_country(UUID, TEXT, TEXT, BOOLEAN) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_update_need_category_control(UUID, TEXT, TEXT, BOOLEAN, TEXT[]) TO service_role;
+GRANT EXECUTE ON FUNCTION public.admin_set_need_category_country(UUID, TEXT, TEXT, BOOLEAN) TO service_role;
+
+COMMIT;
+
+-- END MERGED FILE: patch_category_market_control.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_category_market_visibility_surfaces.sql
+-- ============================================================================
+
+-- Apply the category market guard to remaining market-facing surfaces. Apply after
+-- patch_category_market_control.sql and patch_per_country_loan_forex_controls.sql.
+
+BEGIN;
+
+DO $$
+BEGIN
+  IF to_regprocedure('private.category_is_enabled_for_country(text,text)') IS NULL
+     OR to_regclass('public.loan_requests') IS NULL
+     OR to_regclass('public.loan_offers') IS NULL
+     OR to_regclass('public.v_lender_offers') IS NULL
+     OR to_regclass('public.v_user_marketplace_activity') IS NULL THEN
+    RAISE EXCEPTION 'Apply the category market control and core loan activity schemas first.';
+  END IF;
+  IF to_regclass('public.provider_capabilities') IS NULL
+     OR to_regclass('public.need_capabilities') IS NULL
+     OR to_regclass('public.needs_requests') IS NULL
+     OR to_regclass('public.need_offers') IS NULL
+     OR to_regclass('public.profiles') IS NULL THEN
+    RAISE EXCEPTION 'Apply the provider and Needs schemas before installing the filtered opportunities RPC.';
+  END IF;
+END;
+$$;
+
+-- Keep the established projection and grants while adding the market guard.
+DO $$
+DECLARE
+  v_def TEXT;
+BEGIN
+  v_def := pg_get_viewdef('public.v_lender_offers'::regclass, true);
+  IF v_def NOT ILIKE '%category_is_enabled_for_country%' THEN
+    v_def := regexp_replace(v_def, ';\s*$', '');
+    EXECUTE 'CREATE OR REPLACE VIEW public.v_lender_offers '
+      || 'WITH (security_invoker = true) AS '
+      || v_def
+      || $filter$ WHERE EXISTS (
+           SELECT 1 FROM public.need_categories category
+           WHERE category.slug = 'financial_services'
+             AND category.is_active
+         )
+         AND private.category_is_enabled_for_country(
+           'financial_services', lr.country
+         )$filter$;
+  END IF;
+END;
+$$;
+
+-- The dashboard still returns the user's row, but category activity counters
+-- become zero when Loans & Financing is unavailable in that user's market.
+CREATE OR REPLACE VIEW public.v_user_marketplace_activity
+  WITH (security_invoker = true) AS
+SELECT
+  p.id AS user_id,
+  p.full_name,
+  p.country,
+  p.account_status,
+  COUNT(DISTINCT lr.id) FILTER (
+    WHERE lr.borrower_id = p.id AND lr.status = 'active'
+      AND EXISTS (SELECT 1 FROM public.need_categories c
+                  WHERE c.slug = 'financial_services' AND c.is_active)
+      AND private.category_is_enabled_for_country('financial_services', lr.country)
+  ) AS active_requests,
+  COUNT(DISTINCT lr.id) FILTER (
+    WHERE lr.borrower_id = p.id AND lr.status = 'contracted'
+      AND EXISTS (SELECT 1 FROM public.need_categories c
+                  WHERE c.slug = 'financial_services' AND c.is_active)
+      AND private.category_is_enabled_for_country('financial_services', lr.country)
+  ) AS contracted_as_borrower,
+  COUNT(DISTINCT lr.id) FILTER (
+    WHERE lr.borrower_id = p.id AND lr.status = 'expired'
+      AND EXISTS (SELECT 1 FROM public.need_categories c
+                  WHERE c.slug = 'financial_services' AND c.is_active)
+      AND private.category_is_enabled_for_country('financial_services', lr.country)
+  ) AS expired_requests,
+  COUNT(DISTINCT lo.id) FILTER (
+    WHERE lo.lender_id = p.id AND lo.status = 'pending'
+      AND EXISTS (SELECT 1 FROM public.need_categories c
+                  WHERE c.slug = 'financial_services' AND c.is_active)
+      AND private.category_is_enabled_for_country('financial_services', lr.country)
+  ) AS pending_offers,
+  COUNT(DISTINCT lo.id) FILTER (
+    WHERE lo.lender_id = p.id AND lo.status = 'accepted'
+      AND EXISTS (SELECT 1 FROM public.need_categories c
+                  WHERE c.slug = 'financial_services' AND c.is_active)
+      AND private.category_is_enabled_for_country('financial_services', lr.country)
+  ) AS accepted_offers,
+  s.plan AS subscription_plan,
+  s.status AS subscription_status,
+  s.expires_at AS subscription_expires_at,
+  k.status AS kyc_status
+FROM public.profiles p
+LEFT JOIN public.subscriptions s ON s.user_id = p.id AND s.status = 'active'
+LEFT JOIN public.kyc_verifications k ON k.user_id = p.id
+LEFT JOIN public.loan_requests lr ON lr.borrower_id = p.id
+LEFT JOIN public.loan_offers lo ON lo.lender_id = p.id
+GROUP BY p.id, s.plan, s.status, s.expires_at, k.status;
+
+-- This RPC reads Needs and provider capabilities directly, so it must apply
+-- the same market guard instead of relying on v_needs_listings or RLS.
+CREATE OR REPLACE FUNCTION public.get_provider_opportunities(
+  p_user_id UUID DEFAULT NULL,
+  p_limit INT DEFAULT 20
+)
+RETURNS TABLE (
+  capability_slug TEXT,
+  capability_name TEXT,
+  category_slug TEXT,
+  category_name TEXT,
+  category_icon TEXT,
+  open_needs_count BIGINT,
+  latest_need_id UUID,
+  latest_need_title TEXT,
+  latest_need_budget BIGINT,
+  latest_need_currency TEXT,
+  latest_need_location TEXT,
+  latest_need_created_at TIMESTAMPTZ
+)
+LANGUAGE PLPGSQL
+SECURITY DEFINER
+SET search_path = public, private, pg_temp
+AS $$
+DECLARE
+  v_caller UUID := COALESCE(p_user_id, auth.uid());
+  v_viewer_country TEXT;
+BEGIN
+  IF v_caller IS NULL THEN
+    RETURN;
+  END IF;
+
+  SELECT profile.country INTO v_viewer_country
+  FROM public.profiles profile
+  WHERE profile.id = v_caller;
+
+  RETURN QUERY
+  WITH user_caps AS (
+    SELECT pc.capability_slug, nc.name AS capability_name,
+           nc.category_slug, cat.name AS category_name,
+           cat.icon AS category_icon
+    FROM public.provider_capabilities pc
+    JOIN public.need_capabilities nc ON nc.slug = pc.capability_slug
+    JOIN public.need_categories cat ON cat.slug = nc.category_slug
+    JOIN public.profiles provider ON provider.id = pc.user_id
+    WHERE pc.user_id = v_caller
+      AND pc.is_active
+      AND nc.is_active
+      AND cat.is_active
+      AND private.category_is_enabled_for_country(cat.slug, provider.country)
+      AND private.category_is_enabled_for_country(cat.slug, v_viewer_country)
+  ),
+  matching_needs AS (
+    SELECT uc.capability_slug, nr.request_id, nr.title, nr.budget,
+           nr.currency, nr.location, nr.listed_at
+    FROM user_caps uc
+    JOIN public.needs_requests nr
+      ON (nr.capability_slug = uc.capability_slug
+          OR (nr.capability_slug IS NULL AND nr.category_slug = uc.category_slug))
+    WHERE nr.status = 'active'
+      AND nr.requester_id IS DISTINCT FROM v_caller
+      AND (nr.expires_at IS NULL OR nr.expires_at > NOW())
+      AND private.category_is_enabled_for_country(uc.category_slug, nr.country)
+      AND NOT EXISTS (
+        SELECT 1 FROM public.need_offers nof
+        WHERE nof.need_id = nr.request_id AND nof.offer_maker_id = v_caller
+      )
+  ),
+  capability_counts AS (
+    SELECT mn.capability_slug, COUNT(*) AS cnt, MAX(mn.listed_at) AS max_listed
+    FROM matching_needs mn
+    GROUP BY mn.capability_slug
+  )
+  SELECT uc.capability_slug, uc.capability_name, uc.category_slug,
+         uc.category_name, uc.category_icon, cc.cnt,
+         latest.request_id, latest.title, latest.budget, latest.currency,
+         latest.location, latest.listed_at
+  FROM capability_counts cc
+  JOIN user_caps uc ON uc.capability_slug = cc.capability_slug
+  CROSS JOIN LATERAL (
+    SELECT mn.request_id, mn.title, mn.budget, mn.currency, mn.location, mn.listed_at
+    FROM matching_needs mn
+    WHERE mn.capability_slug = cc.capability_slug
+    ORDER BY mn.listed_at DESC
+    LIMIT 1
+  ) latest
+  ORDER BY cc.cnt DESC, latest.listed_at DESC
+  LIMIT p_limit;
+END;
+$$;
+
+COMMIT;
+
+-- END MERGED FILE: patch_category_market_visibility_surfaces.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_deduplicate_legacy_categories.sql
+-- ============================================================================
+
+-- Retain legacy category rows for foreign-key integrity without exposing
+-- duplicate top-level categories alongside their consolidated replacements.
+begin;
+
+update public.need_categories
+set is_active = false
+where slug in ('events_celebrations', 'music_video', 'weddings_celebrations');
+
+commit;
+
+-- END MERGED FILE: patch_deduplicate_legacy_categories.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_discovery_category_questions.sql
+-- ============================================================================
+
+begin;
+
+-- Ensure every category referenced by the templates exists before inserting
+-- templates because need_category_slug has a foreign key to this catalog.
+insert into public.need_categories (slug, name, icon, sort_order, is_active)
+values
+  ('machinery_equipment', 'Machinery & Equipment', '🚜', 1, true),
+  ('transport_logistics', 'Transport & Logistics', '🚚', 2, true),
+  ('procurement_sourcing', 'Procurement & Sourcing', '🔎', 3, true),
+  ('construction_building', 'Construction & Building', '🏗️', 4, true),
+  ('business_professional_services', 'Business & Professional Services', '🧑‍💼', 5, true),
+  ('travel_international', 'Travel & International', '✈️', 6, true),
+  ('agriculture_agribusiness', 'Agriculture & Agribusiness', '🌾', 7, true),
+  ('pets_animal_services', 'Pets & Animal Services', '🐾', 8, true),
+  ('energy_utilities', 'Energy & Water', '⚡', 9, true),
+  ('technology_digital', 'Technology & Digital', '💻', 10, true),
+  ('marketing_promotion', 'Marketing & Promotion', '📢', 11, true),
+  ('education_training', 'Education & Training', '🎓', 12, true),
+  ('events_celebrations', 'Events & Celebrations', '🎉', 13, true),
+  ('photo_video_music_talent', 'Photo, Video, Music & Talent', '🎬', 14, true),
+  ('beauty_fashion_styling', 'Beauty, Fashion & Styling', '💄', 15, true),
+  ('domestic_household', 'Domestic & Household', '🏠', 16, true),
+  ('health_medical', 'Health & Medical', '⚕️', 17, true),
+  ('traditional_cultural', 'Traditional & Cultural', '🪘', 18, true),
+  ('financial_services', 'Finance & Investments', '💰', 19, true),
+  ('property_real_estate', 'Property & Real Estate', '🏡', 20, true),
+  ('investment_services', 'Investment Services', '📈', 21, true),
+  ('investment_opportunities', 'Investment Opportunities', '🤝', 22, true),
+  ('forex_money_services', 'Forex & Money Services', '💱', 23, true),
+  ('savings_cooperatives', 'Savings & Cooperatives', '🏦', 24, true)
+on conflict (slug) do nothing;
+
+-- Replace the four broad starter questions with one guided prompt per need
+-- category. Existing interaction history is retained for the old templates.
+update public.discovery_question_templates
+set is_active = false, updated_at = now()
+where slug in (
+  'travel_planning_basic',
+  'internship_interest_basic',
+  'business_equipment_basic',
+  'financial_interest_basic'
+);
+
+insert into public.discovery_question_templates (
+  slug, title, question, category, need_category_slug, plan_type,
+  answer_type, options, follow_up_rules, country_codes, priority,
+  cta_label, deep_link, is_active
+)
+select
+  'category_intro_' || source.slug,
+  source.title,
+  source.question,
+  source.category,
+  source.slug,
+  source.plan_type,
+  'single_select',
+  '[]'::jsonb,
+  '{}'::jsonb,
+  null,
+  source.priority,
+  source.cta_label,
+  '/marketplace',
+  true
+from (values
+  ('machinery_equipment', 'Need equipment?', 'Post what you need and compare offers from equipment providers.', 'business', 'business', 10, 'Browse equipment requests'),
+  ('transport_logistics', 'Moving something?', 'Post the route and load, then compare offers from transport providers.', 'business', 'business', 20, 'Browse transport requests'),
+  ('procurement_sourcing', 'Looking for a specific product?', 'Describe the product and compare sourcing offers from suppliers.', 'business', 'business', 30, 'Browse product requests'),
+  ('construction_building', 'Planning construction or repairs?', 'Describe the work and compare offers from contractors and tradespeople.', 'business', 'business', 40, 'Browse construction requests'),
+  ('business_professional_services', 'Need business support?', 'Describe the help you need and compare offers from professionals.', 'business', 'business', 50, 'Browse professional requests'),
+  ('travel_international', 'Planning a trip?', 'Post a travel request, then compare offers from providers who can assist.', 'travel', 'travel', 60, 'Browse travel requests'),
+  ('agriculture_agribusiness', 'Need farm support?', 'Post what you need and compare responses from agricultural providers.', 'business', 'business', 70, 'Browse agriculture requests'),
+  ('pets_animal_services', 'Need care for your animal?', 'Describe the care you need and compare offers from animal service providers.', 'general', 'general', 80, 'Browse animal care requests'),
+  ('energy_utilities', 'Looking for energy or water help?', 'Describe the project and compare offers from energy and water providers.', 'business', 'business', 90, 'Browse energy and water requests'),
+  ('technology_digital', 'Need tech support?', 'Post your project and compare offers from digital and IT specialists.', 'business', 'business', 100, 'Browse technology requests'),
+  ('marketing_promotion', 'Need marketing help?', 'Describe your campaign and compare offers for content, advertising, or promotion.', 'business', 'business', 110, 'Browse marketing requests'),
+  ('education_training', 'Looking for training or an internship?', 'Post what you are looking for and compare responses from education providers.', 'education', 'education_career', 120, 'Browse education requests'),
+  ('events_celebrations', 'Planning an event?', 'List what you need and compare offers from event providers.', 'business', 'business', 130, 'Browse event requests'),
+  ('photo_video_music_talent', 'Need creative talent?', 'Describe your project and compare offers from photographers, videographers, musicians, or performers.', 'business', 'business', 140, 'Browse creative requests'),
+  ('beauty_fashion_styling', 'Thinking about a massage or beauty appointment?', 'Post what you need and compare service offers and prices from providers.', 'general', 'general', 150, 'Browse beauty requests'),
+  ('domestic_household', 'Need help at home?', 'Describe the support you need and compare offers from household providers.', 'general', 'general', 160, 'Browse household requests'),
+  ('health_medical', 'Looking for health services?', 'Describe the service you need and review responses from health providers.', 'general', 'general', 170, 'Browse health requests'),
+  ('traditional_cultural', 'Planning a cultural event?', 'Describe what you need and review responses from cultural service providers.', 'general', 'general', 180, 'Browse cultural requests'),
+  ('financial_services', 'Exploring a loan?', 'Browse loan offers or post a request for financing.', 'financial', 'financial', 190, 'Browse loan offers'),
+  ('property_real_estate', 'Looking for property?', 'Describe what you are looking for and review responses from property providers.', 'general', 'general', 200, 'Browse property requests'),
+  ('investment_services', 'Need investment support?', 'Review listed services or post a request to compare provider responses.', 'financial', 'financial', 210, 'Browse investment services'),
+  ('investment_opportunities', 'Looking for investor connections?', 'Post what your startup needs and review responses; funding is not guaranteed.', 'financial', 'financial', 220, 'Browse investment opportunities'),
+  ('forex_money_services', 'Exchanging currency or sending money?', 'Browse listed services and compare the rates and fees providers show.', 'financial', 'financial', 230, 'Browse Forex services'),
+  ('savings_cooperatives', 'Interested in a SACCO or savings group?', 'Review group information or post a question to find a suitable cooperative.', 'financial', 'financial', 240, 'Browse savings groups')
+) as source(slug, title, question, category, plan_type, priority, cta_label)
+on conflict (slug) do update
+set
+  title = excluded.title,
+  question = excluded.question,
+  category = excluded.category,
+  need_category_slug = excluded.need_category_slug,
+  plan_type = excluded.plan_type,
+  answer_type = excluded.answer_type,
+  options = excluded.options,
+  follow_up_rules = excluded.follow_up_rules,
+  country_codes = excluded.country_codes,
+  priority = excluded.priority,
+  cta_label = excluded.cta_label,
+  deep_link = excluded.deep_link,
+  is_active = excluded.is_active,
+  updated_at = now();
+
+commit;
+
+-- END MERGED FILE: patch_discovery_category_questions.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_discovery_question_nipanze_guidance.sql
+-- ============================================================================
+
+begin;
+
+update public.discovery_question_templates as template
+set
+  title = patch.title,
+  question = patch.question,
+  cta_label = patch.cta_label,
+  updated_at = now()
+from (
+  values
+    (
+      'travel_planning_basic',
+      'Plan a trip with Nipanze',
+      'Use Nipanze to request travel services or help planning your trip, then connect with providers who can assist.',
+      'Get travel help'
+    ),
+    (
+      'internship_interest_basic',
+      'Explore career opportunities',
+      'Browse internships and career development requests, then contact the people offering opportunities that interest you.',
+      'Browse career opportunities'
+    ),
+    (
+      'business_equipment_basic',
+      'Find business support',
+      'Browse equipment, transport, procurement, and business services people offer. Use the + button to post what your business needs.',
+      'Find business services'
+    ),
+    (
+      'financial_interest_basic',
+      'Explore finance options',
+      'Compare loan offers or find people to exchange currency with on Nipanze.',
+      'Explore finance options'
+    )
+) as patch(slug, title, question, cta_label)
+where template.slug = patch.slug;
+
+commit;
+
+-- END MERGED FILE: patch_discovery_question_nipanze_guidance.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_financial_services_loan_catalog_alignment.sql
+-- ============================================================================
+
+-- Align the loan catalog with the four Loans & Financing services shown to
+-- providers. Existing products and capability coverage are migrated before
+-- the extra catalog categories are retired.
+
+begin;
+
+alter table public.loan_product_categories
+  add column if not exists request_picker_name text;
+
+insert into public.loan_product_categories
+  (slug, name, sort_order, request_picker_name)
+values
+  ('personal', 'Personal Financing', 10, 'Personal Financing'),
+  ('business', 'Business Financing', 20, 'Business Financing'),
+  ('asset_financing', 'Asset Financing', 30, 'Asset Financing'),
+  ('property', 'Property Financing', 40, 'Property Financing')
+on conflict (slug) do update
+set name = excluded.name,
+    sort_order = excluded.sort_order,
+    request_picker_name = excluded.request_picker_name;
+
+insert into public.loan_product_purposes
+  (category_slug, slug, name, sort_order, is_active)
+select
+  case
+    when purpose.category_slug = 'agricultural'
+      and purpose.slug = 'agricultural_equipment' then 'asset_financing'
+    when purpose.category_slug = 'agricultural' then 'business'
+    else 'personal'
+  end,
+  purpose.slug,
+  purpose.name,
+  purpose.sort_order + case purpose.category_slug
+    when 'agricultural' then 100
+    when 'education' then 200
+    else 300
+  end,
+  purpose.is_active
+from public.loan_product_purposes as purpose
+where purpose.category_slug in ('agricultural', 'education', 'lifestyle')
+on conflict (category_slug, slug) do nothing;
+
+insert into public.financial_capability_loan_product_coverage
+  (capability_slug, category_slug, purpose_slug)
+select
+  coverage.capability_slug,
+  case
+    when coverage.category_slug = 'agricultural'
+      and coverage.purpose_slug = 'agricultural_equipment' then 'asset_financing'
+    when coverage.category_slug = 'agricultural' then 'business'
+    else 'personal'
+  end,
+  coverage.purpose_slug
+from public.financial_capability_loan_product_coverage as coverage
+where coverage.category_slug in ('agricultural', 'education', 'lifestyle')
+on conflict do nothing;
+
+update public.loan_products
+set category_slug = case
+      when category_slug = 'agricultural'
+        and purpose_slug = 'agricultural_equipment' then 'asset_financing'
+      when category_slug = 'agricultural' then 'business'
+      else 'personal'
+    end
+where category_slug in ('agricultural', 'education', 'lifestyle');
+
+delete from public.financial_capability_loan_product_coverage
+where category_slug in ('agricultural', 'education', 'lifestyle');
+
+update public.loan_product_purposes
+set is_active = false
+where category_slug in ('agricultural', 'education', 'lifestyle');
+
+update public.loan_product_categories
+set is_active = false
+where slug in ('agricultural', 'education', 'lifestyle');
+
+-- Retire the old picker rows completely after products and coverage have been
+-- moved. Leaving inactive rows in the public lookup tables still exposes
+-- duplicate categories to clients that do not filter is_active consistently.
+delete from public.loan_product_purposes
+where category_slug in ('agricultural', 'education', 'lifestyle');
+
+delete from public.loan_product_categories
+where slug in ('agricultural', 'education', 'lifestyle');
+
+notify pgrst, 'reload schema';
+commit;
+
+-- END MERGED FILE: patch_financial_services_loan_catalog_alignment.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_fix_company_evidence_folder_validation.sql
+-- ============================================================================
+
+begin;
+
+create or replace function private.validate_provider_capability_evidence_object()
+returns trigger language plpgsql security definer
+set search_path = public, private, storage, pg_temp as $$
+declare
+  v_user uuid;
+  v_slug text;
+  v_category_slug text;
+  v_identity_type text;
+  v_owner text;
+  v_size bigint;
+  v_mime text;
+begin
+  select pc.user_id, pc.capability_slug, nc.category_slug,
+         coalesce(pc.identity_type, 'both')
+    into v_user, v_slug, v_category_slug, v_identity_type
+  from public.provider_capabilities pc
+  join public.need_capabilities nc on nc.slug = pc.capability_slug
+  where pc.id = new.provider_capability_id;
+  if not found then
+    raise exception 'Provider capability not found.' using errcode = 'P0212';
+  end if;
+
+  if new.file_url not like 'evidence/' || v_user::text || '/' || v_slug || '/%'
+     and not (
+       v_identity_type = 'company'
+       and new.file_url like 'evidence/' || v_user::text || '/' || v_category_slug || '/company/%'
+     ) then
+    raise exception 'Evidence must use the provider capability folder.' using errcode = 'P0205';
+  end if;
+
+  select o.owner_id, (o.metadata->>'size')::bigint,
+         lower(coalesce(o.metadata->>'mimetype', ''))
+    into v_owner, v_size, v_mime
+  from storage.objects o
+  where o.bucket_id = 'provider-evidence' and o.name = new.file_url;
+  if not found or v_owner is distinct from v_user::text then
+    raise exception 'Evidence file is not owned by the capability provider.' using errcode = 'P0205';
+  end if;
+  if v_size is null or v_size < 1 or v_size > 5242880
+     or v_mime not in ('image/jpeg', 'image/png', 'application/pdf') then
+    raise exception 'Evidence must be JPG, PNG, or PDF and no larger than 5 MB.' using errcode = 'P0205';
+  end if;
+  return new;
+end;
+$$;
+
+commit;
+
+-- END MERGED FILE: patch_fix_company_evidence_folder_validation.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_fix_provider_capability_declaration_verification.sql
+-- ============================================================================
+
+-- Fix provider capability declaration trigger blocking initial capability save
+-- when a capability has provider_verification_required = true, and separate its
+-- error code (P0221) from the evidence upload rate limit code (P0213).
+-- Preserves role_qualifications.is_required_proof and need_capabilities.verification_policy
+-- so exclusive/proof-gated roles stay marked as needing proof until verified.
+-- Safe to rerun in the Supabase SQL editor.
+
+begin;
+
+create or replace function private.trg_enforce_provider_capability_identity()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_category_slug text;
+  v_check jsonb;
+  v_missing text[];
+begin
+  select category_slug into v_category_slug
+  from public.need_capabilities
+  where slug = new.capability_slug;
+
+  if v_category_slug is null then
+    raise exception 'Provider capability category was not found.'
+      using errcode = 'P0215';
+  end if;
+
+  v_check := private.check_verification_requirement(
+    new.user_id,
+    'declare_provider_capability',
+    v_category_slug,
+    new.capability_slug
+  );
+
+  -- Declaring a capability creates the provider_capabilities row before
+  -- credential/qualification evidence can be attached and verified, so
+  -- provider_verification_required must not block initial declaration.
+  select coalesce(array_agg(req), array[]::text[])
+  into v_missing
+  from jsonb_array_elements_text(
+    coalesce(v_check->'missing_requirements', '[]'::jsonb)
+  ) as req
+  where req <> 'provider_verification_required';
+
+  if coalesce(array_length(v_missing, 1), 0) > 0 then
+    raise exception 'Cannot declare provider capability: %', v_missing[1]
+      using errcode = 'P0221';
+  end if;
+
+  return new;
+end;
+$$;
+
+revoke all on function private.trg_enforce_provider_capability_identity()
+  from public, anon, authenticated;
+
+commit;
+
+-- END MERGED FILE: patch_fix_provider_capability_declaration_verification.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_forex_offer_dependencies.sql
+-- ============================================================================
+
+-- Run on existing databases to restore the user-block checks used by Forex offers.
+BEGIN;
+
+CREATE SCHEMA IF NOT EXISTS private;
+
+CREATE TABLE IF NOT EXISTS public.user_blocks (
+    id         UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    blocker_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    blocked_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_user_blocks_pair UNIQUE (blocker_id, blocked_id),
+    CONSTRAINT chk_user_blocks_not_self CHECK (blocker_id <> blocked_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_blocks_blocker_id
+    ON public.user_blocks (blocker_id);
+CREATE INDEX IF NOT EXISTS idx_user_blocks_blocked_id
+    ON public.user_blocks (blocked_id);
+
+ALTER TABLE public.user_blocks ENABLE ROW LEVEL SECURITY;
+
+CREATE OR REPLACE FUNCTION private.is_blocked_from_future_request(
+    p_owner_id UUID,
+    p_viewer_id UUID,
+    p_listed_at TIMESTAMP
+)
+RETURNS BOOLEAN
+LANGUAGE SQL
+SECURITY DEFINER
+STABLE
+SET search_path = public
+AS $$
+    SELECT p_owner_id IS NOT NULL
+       AND p_viewer_id IS NOT NULL
+       AND p_owner_id <> p_viewer_id
+       AND EXISTS (
+           SELECT 1
+           FROM public.user_blocks ub
+           WHERE ub.blocker_id = p_owner_id
+             AND ub.blocked_id = p_viewer_id
+             AND ub.created_at <= COALESCE(p_listed_at, CURRENT_TIMESTAMP)
+       );
+$$;
+
+GRANT USAGE ON SCHEMA private TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION private.is_blocked_from_future_request(UUID, UUID, TIMESTAMP)
+    TO authenticated, service_role;
+
+DROP POLICY IF EXISTS "user_blocks: blocker manages rows" ON public.user_blocks;
+CREATE POLICY "user_blocks: blocker manages rows"
+    ON public.user_blocks FOR ALL TO authenticated
+    USING (blocker_id = auth.uid() OR private.is_admin())
+    WITH CHECK (blocker_id = auth.uid() OR private.is_admin());
+
+DROP POLICY IF EXISTS "forex_offers: offer_maker insert" ON public.forex_offers;
+CREATE POLICY "forex_offers: offer_maker insert"
+    ON public.forex_offers FOR INSERT TO authenticated
+    WITH CHECK (
+        offer_maker_id = auth.uid()
+        AND EXISTS (
+            SELECT 1
+            FROM public.forex_requests fr
+            WHERE fr.id = forex_offers.request_id
+              AND NOT private.is_blocked_from_future_request(
+                  fr.requester_id,
+                  auth.uid(),
+                  fr.listed_at
+              )
+        )
+    );
+
+CREATE OR REPLACE FUNCTION public.trg_fn_validate_forex_offer()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_listing forex_requests%ROWTYPE;
+    v_plan subscription_plan_enum;
+BEGIN
+    SELECT * INTO v_listing
+    FROM forex_requests
+    WHERE id = NEW.request_id;
+
+    IF v_listing.status != 'active' THEN
+        RAISE EXCEPTION 'NIPANZE_FOREX_LISTING_NOT_ACTIVE: This forex request is no longer accepting offers.'
+            USING ERRCODE = 'P0010';
+    END IF;
+
+    IF v_listing.expires_at < NOW() THEN
+        RAISE EXCEPTION 'NIPANZE_FOREX_LISTING_EXPIRED: This forex request has expired.'
+            USING ERRCODE = 'P0011';
+    END IF;
+
+    IF v_listing.requester_id = NEW.offer_maker_id THEN
+        RAISE EXCEPTION 'NIPANZE_SELF_OFFER: You cannot make an offer on your own forex request.'
+            USING ERRCODE = 'P0012';
+    END IF;
+
+    IF private.is_blocked_from_future_request(
+        v_listing.requester_id,
+        NEW.offer_maker_id,
+        v_listing.listed_at
+    ) THEN
+        RAISE EXCEPTION 'NIPANZE_BLOCKED: You cannot make an offer on this forex request.'
+            USING ERRCODE = 'P0017';
+    END IF;
+
+    SELECT plan INTO v_plan
+    FROM subscriptions
+    WHERE user_id = NEW.offer_maker_id
+      AND status = 'active';
+
+    IF v_plan NOT IN ('lender', 'pro') THEN
+        RAISE EXCEPTION 'NIPANZE_SUBSCRIPTION_REQUIRED: A Provider or Pro subscription is required to make forex offers.'
+            USING ERRCODE = 'P0014';
+    END IF;
+
+    NEW.terms_locked_at := COALESCE(NEW.terms_locked_at, NOW());
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_validate_forex_offer ON public.forex_offers;
+CREATE TRIGGER trg_validate_forex_offer
+    BEFORE INSERT ON public.forex_offers
+    FOR EACH ROW EXECUTE FUNCTION public.trg_fn_validate_forex_offer();
+
+COMMIT;
+
+-- END MERGED FILE: patch_forex_offer_dependencies.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_forex_request_remove_identity_gate.sql
+-- ============================================================================
+
+-- Forex request posting does not require identity KYC. Phone verification is
+-- required for all accounts; additional identity verification is reserved for
+-- Service Providers.
+
+begin;
+
+drop trigger if exists trg_enforce_forex_request_identity on public.forex_requests;
+drop function if exists private.trg_enforce_forex_request_identity();
+
+-- Apply the standard request limit regardless of identity KYC status.
+create or replace function public.trg_fn_max_concurrent_forex_requests()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_active_count integer;
+  v_max integer;
+begin
+  select setting_value::integer into v_max
+  from public.system_settings
+  where setting_key = 'max_concurrent_forex_requests'
+    and country is null
+  order by country nulls last
+  limit 1;
+
+  select count(*) into v_active_count
+  from public.forex_requests
+  where requester_id = new.requester_id and status = 'active';
+
+  if v_active_count >= coalesce(v_max, 0) then
+    raise exception 'NIPANZE_MAX_FOREX_REQUESTS: You have reached the maximum of % active forex listings.', coalesce(v_max, 0)
+      using errcode = 'P0102';
+  end if;
+
+  return new;
+end;
+$$;
+
+commit;
+
+-- END MERGED FILE: patch_forex_request_remove_identity_gate.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_identity_switch_skip_market_unavailable_services.sql
+-- ============================================================================
+
+-- Keep an identity switch from failing when a previously activated target
+-- service is no longer available in the provider's market. The identity
+-- switch still succeeds; only that service remains inactive.
+begin;
+
+do $$
+begin
+  if to_regprocedure(
+       'public.switch_provider_identity(text,text,jsonb,boolean)'
+     ) is null
+     or to_regprocedure('private.switch_provider_identity_internal(text,text,jsonb)') is null
+     or to_regprocedure('public.activate_provider_capability(uuid)') is null then
+    raise exception 'Apply the provider identity and activation patches before this patch.';
+  end if;
+end;
+$$;
+
+create or replace function public.switch_provider_identity(
+  p_category_slug text,
+  p_to_identity text,
+  p_presentation jsonb,
+  p_confirm boolean
+) returns jsonb
+language plpgsql
+security definer
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_user uuid := auth.uid();
+  v_from text;
+  v_plan text;
+  v_cfg public.provider_activation_policy%rowtype;
+  v_result jsonb;
+  v_cap public.provider_capabilities%rowtype;
+  v_restored integer := 0;
+  v_error_state text;
+  v_error_message text;
+begin
+  if v_user is null then
+    raise exception 'Not authenticated.' using errcode = '42501';
+  end if;
+  if p_confirm is distinct from true then
+    raise exception 'Explicit confirmation is required to switch provider identity.'
+      using errcode = 'P0216';
+  end if;
+  if p_to_identity not in ('individual', 'company') then
+    raise exception 'Invalid provider identity.' using errcode = 'P0216';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended(v_user::text, 846201));
+  select provider_type
+    into v_from
+  from public.provider_category_profiles
+  where user_id = v_user and category_slug = p_category_slug
+  for update;
+  if v_from is null or v_from = p_to_identity then
+    raise exception 'Identity switch is unavailable.' using errcode = 'P0216';
+  end if;
+
+  select * into v_cfg
+  from public.provider_activation_policy
+  where singleton;
+  v_plan := private.active_provider_plan(v_user);
+  if v_plan is distinct from (case
+      when p_to_identity = 'company' then v_cfg.company_plan
+      else v_cfg.individual_plan
+    end) then
+    raise exception 'The % subscription is required before switching to this identity.',
+      case when p_to_identity = 'company' then 'Pro' else 'Provider' end
+      using errcode = 'P0215';
+  end if;
+
+  v_result := private.switch_provider_identity_internal(
+    p_category_slug,
+    p_to_identity,
+    coalesce(p_presentation, '{}'::jsonb)
+  );
+
+  -- The internal switch changes the active identity. Re-check the existing
+  -- target registrations through normal activation rules, while keeping the
+  -- identity change itself independent of market availability for each row.
+  update public.provider_capabilities pc
+  set is_active = false,
+      activation_updated_at = now()
+  from public.need_capabilities n
+  where n.slug = pc.capability_slug
+    and pc.user_id = v_user
+    and n.category_slug = p_category_slug
+    and n.capability_type = 'service';
+
+  for v_cap in
+    select pc.*
+    from public.provider_capabilities pc
+    join public.need_capabilities n on n.slug = pc.capability_slug
+    where pc.user_id = v_user
+      and n.category_slug = p_category_slug
+      and n.capability_type = 'service'
+      and pc.identity_type = p_to_identity
+      and pc.activation_status = 'active'
+    order by pc.activated_at nulls last, pc.created_at, pc.id
+    for update
+  loop
+    begin
+      perform public.activate_provider_capability(v_cap.id);
+      v_restored := v_restored + 1;
+    exception
+      when sqlstate 'P0215' or sqlstate 'P0202' then
+        get stacked diagnostics
+          v_error_state = returned_sqlstate,
+          v_error_message = message_text;
+
+        if v_error_state = 'P0215'
+           or v_error_message ilike '%not enabled in your market%' then
+          update public.provider_capabilities
+          set is_active = false,
+              activation_status = 'expired',
+              deactivated_at = now(),
+              deactivation_reason = 'identity_switch_eligibility_failed',
+              activation_updated_at = now()
+          where id = v_cap.id;
+        else
+          raise;
+        end if;
+    end;
+  end loop;
+
+  return v_result || jsonb_build_object(
+    'restored_eligible_capabilities', v_restored
+  );
+end;
+$$;
+
+revoke all on function public.switch_provider_identity(text, text, jsonb, boolean)
+  from public, anon;
+grant execute on function public.switch_provider_identity(text, text, jsonb, boolean)
+  to authenticated;
+
+commit;
+
+-- END MERGED FILE: patch_identity_switch_skip_market_unavailable_services.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_marketer_admin_ops.sql
+-- ============================================================================
+
+-- Atomic referral-code rotation for the admin dashboard.
+-- The admin API verifies the caller before invoking this service-role-only function.
+
+CREATE OR REPLACE FUNCTION public.admin_regenerate_marketer_referral_code(p_marketer_id UUID)
+RETURNS TABLE(old_code TEXT, new_code TEXT)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+    v_profile_id UUID;
+    v_full_name TEXT;
+    v_old_code TEXT;
+    v_new_code TEXT;
+BEGIN
+    SELECT rm.profile_id, p.full_name, rm.referral_code
+      INTO v_profile_id, v_full_name, v_old_code
+      FROM public.referral_marketers AS rm
+      JOIN public.profiles AS p ON p.id = rm.profile_id
+     WHERE rm.id = p_marketer_id
+     FOR UPDATE OF rm, p;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Marketer not found';
+    END IF;
+
+    v_new_code := private.generate_referral_code(v_full_name);
+
+    UPDATE public.profiles
+       SET referral_code = v_new_code,
+           updated_at = CURRENT_TIMESTAMP
+     WHERE id = v_profile_id;
+
+    UPDATE public.referral_marketers
+       SET referral_code = v_new_code,
+           updated_at = CURRENT_TIMESTAMP
+     WHERE id = p_marketer_id;
+
+    RETURN QUERY SELECT v_old_code, v_new_code;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_regenerate_marketer_referral_code(UUID) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_regenerate_marketer_referral_code(UUID) TO service_role;
+
+-- END MERGED FILE: patch_marketer_admin_ops.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_marketer_department.sql
+-- ============================================================================
+
+-- Additive, repeatable admin/referral department patch.
+-- Requires the base profiles, countries, referrals, and audit_logs tables.
+
+DO $$
+BEGIN
+    IF to_regclass('public.profiles') IS NULL
+       OR to_regclass('public.countries') IS NULL
+       OR to_regclass('public.referrals') IS NULL
+       OR to_regclass('public.audit_logs') IS NULL THEN
+        RAISE EXCEPTION 'Apply the base schema before the Marketer department patch.';
+    END IF;
+END;
+$$;
+
+CREATE SCHEMA IF NOT EXISTS private;
+
+CREATE TABLE IF NOT EXISTS public.referral_campaigns (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    name TEXT NOT NULL,
+    description TEXT,
+    country TEXT REFERENCES public.countries(code),
+    start_date DATE,
+    end_date DATE,
+    status TEXT NOT NULL DEFAULT 'draft',
+    qualification_event TEXT NOT NULL DEFAULT 'verified_referral',
+    reward_type TEXT NOT NULL DEFAULT 'fixed',
+    reward_amount BIGINT NOT NULL DEFAULT 0,
+    reward_currency TEXT NOT NULL DEFAULT 'UGX',
+    max_reward_per_referral BIGINT,
+    campaign_budget BIGINT,
+    max_referrals INTEGER,
+    eligible_plans TEXT[] NOT NULL DEFAULT ARRAY['free','lender','pro']::TEXT[],
+    terms TEXT,
+    created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS public.referral_marketers (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    profile_id UUID NOT NULL UNIQUE REFERENCES public.profiles(id) ON DELETE CASCADE,
+    referral_code TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL DEFAULT 'active',
+    default_campaign_id UUID REFERENCES public.referral_campaigns(id) ON DELETE SET NULL,
+    joined_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_activity_at TIMESTAMPTZ,
+    risk_status TEXT NOT NULL DEFAULT 'clear',
+    risk_reason TEXT,
+    metadata JSONB NOT NULL DEFAULT '{}'::JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE public.referrals
+    ADD COLUMN IF NOT EXISTS referral_code TEXT,
+    ADD COLUMN IF NOT EXISTS campaign_id UUID REFERENCES public.referral_campaigns(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS source TEXT,
+    ADD COLUMN IF NOT EXISTS country TEXT REFERENCES public.countries(code),
+    ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'registered',
+    ADD COLUMN IF NOT EXISTS registered_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS qualifying_event TEXT,
+    ADD COLUMN IF NOT EXISTS qualified_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS reward_amount BIGINT NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS reward_currency TEXT,
+    ADD COLUMN IF NOT EXISTS reward_status TEXT NOT NULL DEFAULT 'none',
+    ADD COLUMN IF NOT EXISTS payout_status TEXT NOT NULL DEFAULT 'none',
+    ADD COLUMN IF NOT EXISTS fraud_status TEXT NOT NULL DEFAULT 'clear',
+    ADD COLUMN IF NOT EXISTS fraud_reason TEXT,
+    ADD COLUMN IF NOT EXISTS metadata JSONB NOT NULL DEFAULT '{}'::JSONB,
+    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP;
+
+ALTER TABLE public.profiles
+    ADD COLUMN IF NOT EXISTS referral_code TEXT,
+    ADD COLUMN IF NOT EXISTS referred_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS referral_status TEXT NOT NULL DEFAULT 'none',
+    ADD COLUMN IF NOT EXISTS marketing_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS marketing_country TEXT REFERENCES public.countries(code),
+    ADD COLUMN IF NOT EXISTS marketing_joined_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS referred_at TIMESTAMPTZ;
+
+CREATE TABLE IF NOT EXISTS public.referral_rewards (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    marketer_id UUID NOT NULL REFERENCES public.referral_marketers(id) ON DELETE CASCADE,
+    referral_id UUID REFERENCES public.referrals(id) ON DELETE SET NULL,
+    campaign_id UUID REFERENCES public.referral_campaigns(id) ON DELETE SET NULL,
+    referred_user_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    reward_type TEXT NOT NULL DEFAULT 'fixed',
+    amount BIGINT NOT NULL DEFAULT 0,
+    currency TEXT NOT NULL DEFAULT 'UGX',
+    status TEXT NOT NULL DEFAULT 'pending',
+    reason TEXT,
+    approved_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    approved_at TIMESTAMPTZ,
+    rejected_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    rejected_at TIMESTAMPTZ,
+    paid_at TIMESTAMPTZ,
+    campaign_reward_snapshot JSONB NOT NULL DEFAULT '{}'::JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS public.referral_payouts (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    marketer_id UUID NOT NULL REFERENCES public.referral_marketers(id) ON DELETE CASCADE,
+    amount BIGINT NOT NULL DEFAULT 0,
+    currency TEXT NOT NULL DEFAULT 'UGX',
+    payout_method TEXT,
+    payout_destination_ref TEXT,
+    status TEXT NOT NULL DEFAULT 'requested',
+    failure_reason TEXT,
+    requested_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    approved_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    approved_at TIMESTAMPTZ,
+    completed_at TIMESTAMPTZ,
+    metadata JSONB NOT NULL DEFAULT '{}'::JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS public.referral_events (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    marketer_id UUID REFERENCES public.referral_marketers(id) ON DELETE SET NULL,
+    referral_id UUID REFERENCES public.referrals(id) ON DELETE SET NULL,
+    campaign_id UUID REFERENCES public.referral_campaigns(id) ON DELETE SET NULL,
+    event_type TEXT NOT NULL,
+    actor_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    metadata JSONB NOT NULL DEFAULT '{}'::JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE public.referral_campaigns
+    DROP CONSTRAINT IF EXISTS chk_referral_campaign_status,
+    ADD CONSTRAINT chk_referral_campaign_status
+        CHECK (status IN ('draft', 'active', 'paused', 'ended', 'deactivated')),
+    DROP CONSTRAINT IF EXISTS chk_referral_campaign_reward_type,
+    ADD CONSTRAINT chk_referral_campaign_reward_type
+        CHECK (reward_type IN ('fixed', 'tiered', 'manual')),
+    DROP CONSTRAINT IF EXISTS chk_referral_campaign_reward_amount,
+    ADD CONSTRAINT chk_referral_campaign_reward_amount CHECK (reward_amount >= 0);
+
+ALTER TABLE public.referral_marketers
+    DROP CONSTRAINT IF EXISTS chk_referral_marketer_status,
+    ADD CONSTRAINT chk_referral_marketer_status
+        CHECK (status IN ('new', 'active', 'suspended', 'deactivated', 'under_review')),
+    DROP CONSTRAINT IF EXISTS chk_referral_marketer_risk_status,
+    ADD CONSTRAINT chk_referral_marketer_risk_status CHECK (risk_status IN ('clear', 'review', 'flagged'));
+
+ALTER TABLE public.referrals
+    DROP CONSTRAINT IF EXISTS chk_referrals_status,
+    ADD CONSTRAINT chk_referrals_status
+        CHECK (status IN ('clicked', 'registered', 'verified', 'qualified', 'reward_pending', 'reward_earned', 'paid', 'rejected', 'fraud_flagged', 'fraud_hold', 'cancelled')),
+    DROP CONSTRAINT IF EXISTS chk_referrals_reward_status,
+    ADD CONSTRAINT chk_referrals_reward_status
+        CHECK (reward_status IN ('none', 'pending', 'earned', 'approved', 'rejected', 'paid', 'cancelled', 'fraud_hold')),
+    DROP CONSTRAINT IF EXISTS chk_referrals_payout_status,
+    ADD CONSTRAINT chk_referrals_payout_status
+        CHECK (payout_status IN ('none', 'requested', 'under_review', 'approved', 'processing', 'paid', 'failed', 'cancelled'));
+
+ALTER TABLE public.profiles
+    DROP CONSTRAINT IF EXISTS chk_profiles_referral_status,
+    ADD CONSTRAINT chk_profiles_referral_status
+        CHECK (referral_status IN ('none', 'registered', 'verified', 'qualified', 'rejected', 'fraud_flagged', 'cancelled'));
+
+ALTER TABLE public.referral_rewards
+    DROP CONSTRAINT IF EXISTS chk_referral_reward_amount,
+    ADD CONSTRAINT chk_referral_reward_amount CHECK (amount >= 0),
+    DROP CONSTRAINT IF EXISTS chk_referral_reward_status,
+    ADD CONSTRAINT chk_referral_reward_status
+        CHECK (status IN ('pending', 'approved', 'rejected', 'paid', 'cancelled', 'fraud_hold'));
+
+ALTER TABLE public.referral_payouts
+    DROP CONSTRAINT IF EXISTS chk_referral_payout_amount,
+    ADD CONSTRAINT chk_referral_payout_amount CHECK (amount >= 0),
+    DROP CONSTRAINT IF EXISTS chk_referral_payout_status,
+    ADD CONSTRAINT chk_referral_payout_status
+        CHECK (status IN ('requested', 'under_review', 'approved', 'processing', 'paid', 'failed', 'cancelled'));
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_referral_code_unique
+    ON public.profiles(referral_code) WHERE referral_code IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_referrals_referred_user ON public.referrals(referred_user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uidx_referrals_referred_user_once
+    ON public.referrals(referred_user_id) WHERE referred_user_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_referral_marketers_status ON public.referral_marketers(status);
+CREATE INDEX IF NOT EXISTS idx_referral_marketers_campaign ON public.referral_marketers(default_campaign_id);
+CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON public.referrals(referrer_id);
+CREATE INDEX IF NOT EXISTS idx_referrals_campaign ON public.referrals(campaign_id);
+CREATE INDEX IF NOT EXISTS idx_referrals_status ON public.referrals(status);
+CREATE UNIQUE INDEX IF NOT EXISTS uidx_referral_rewards_once_per_campaign
+    ON public.referral_rewards(referral_id, campaign_id)
+    WHERE referral_id IS NOT NULL AND campaign_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_referral_rewards_marketer ON public.referral_rewards(marketer_id);
+CREATE INDEX IF NOT EXISTS idx_referral_rewards_status ON public.referral_rewards(status);
+CREATE INDEX IF NOT EXISTS idx_referral_payouts_marketer ON public.referral_payouts(marketer_id);
+CREATE INDEX IF NOT EXISTS idx_referral_payouts_status ON public.referral_payouts(status);
+CREATE INDEX IF NOT EXISTS idx_referral_events_referral ON public.referral_events(referral_id);
+
+CREATE OR REPLACE FUNCTION public.set_referral_admin_updated_at()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    NEW.updated_at = CURRENT_TIMESTAMP;
+    RETURN NEW;
+END;
+$$;
+
+DO $$
+DECLARE
+    v_table TEXT;
+BEGIN
+    FOREACH v_table IN ARRAY ARRAY[
+        'referral_campaigns', 'referral_marketers', 'referral_rewards', 'referral_payouts'
+    ] LOOP
+        EXECUTE format('DROP TRIGGER IF EXISTS trg_%I_updated_at ON public.%I', v_table, v_table);
+        EXECUTE format(
+            'CREATE TRIGGER trg_%I_updated_at BEFORE UPDATE ON public.%I FOR EACH ROW EXECUTE FUNCTION public.set_referral_admin_updated_at()',
+            v_table, v_table
+        );
+    END LOOP;
+END;
+$$;
+
+ALTER TABLE public.referrals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.referral_campaigns ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.referral_marketers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.referral_rewards ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.referral_payouts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.referral_events ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "referrals: own participant or admin read" ON public.referrals;
+CREATE POLICY "referrals: own participant or admin read" ON public.referrals
+    FOR SELECT TO authenticated
+    USING (referrer_id = auth.uid() OR referred_user_id = auth.uid() OR private.is_admin());
+DROP POLICY IF EXISTS "referrals: admin write" ON public.referrals;
+CREATE POLICY "referrals: admin write" ON public.referrals
+    FOR ALL TO authenticated USING (private.is_admin()) WITH CHECK (private.is_admin());
+
+DROP POLICY IF EXISTS "referral_campaigns: admin read" ON public.referral_campaigns;
+CREATE POLICY "referral_campaigns: admin read" ON public.referral_campaigns
+    FOR SELECT TO authenticated USING (private.is_admin());
+DROP POLICY IF EXISTS "referral_campaigns: active read" ON public.referral_campaigns;
+CREATE POLICY "referral_campaigns: active read" ON public.referral_campaigns
+    FOR SELECT TO authenticated USING (status = 'active');
+DROP POLICY IF EXISTS "referral_campaigns: admin write" ON public.referral_campaigns;
+CREATE POLICY "referral_campaigns: admin write" ON public.referral_campaigns
+    FOR ALL TO authenticated USING (private.is_admin()) WITH CHECK (private.is_admin());
+
+DROP POLICY IF EXISTS "referral_marketers: own or admin read" ON public.referral_marketers;
+CREATE POLICY "referral_marketers: own or admin read" ON public.referral_marketers
+    FOR SELECT TO authenticated USING (profile_id = auth.uid() OR private.is_admin());
+DROP POLICY IF EXISTS "referral_marketers: admin write" ON public.referral_marketers;
+CREATE POLICY "referral_marketers: admin write" ON public.referral_marketers
+    FOR ALL TO authenticated USING (private.is_admin()) WITH CHECK (private.is_admin());
+
+DROP POLICY IF EXISTS "referral_rewards: own or admin read" ON public.referral_rewards;
+CREATE POLICY "referral_rewards: own or admin read" ON public.referral_rewards
+    FOR SELECT TO authenticated USING (
+        private.is_admin()
+        OR EXISTS (
+            SELECT 1 FROM public.referral_marketers rm
+            WHERE rm.id = referral_rewards.marketer_id AND rm.profile_id = auth.uid()
+        )
+    );
+DROP POLICY IF EXISTS "referral_rewards: admin write" ON public.referral_rewards;
+CREATE POLICY "referral_rewards: admin write" ON public.referral_rewards
+    FOR ALL TO authenticated USING (private.is_admin()) WITH CHECK (private.is_admin());
+
+DROP POLICY IF EXISTS "referral_payouts: own or admin read" ON public.referral_payouts;
+CREATE POLICY "referral_payouts: own or admin read" ON public.referral_payouts
+    FOR SELECT TO authenticated USING (
+        private.is_admin()
+        OR EXISTS (
+            SELECT 1 FROM public.referral_marketers rm
+            WHERE rm.id = referral_payouts.marketer_id AND rm.profile_id = auth.uid()
+        )
+    );
+DROP POLICY IF EXISTS "referral_payouts: admin write" ON public.referral_payouts;
+CREATE POLICY "referral_payouts: admin write" ON public.referral_payouts
+    FOR ALL TO authenticated USING (private.is_admin()) WITH CHECK (private.is_admin());
+
+DROP POLICY IF EXISTS "referral_events: admin read" ON public.referral_events;
+CREATE POLICY "referral_events: admin read" ON public.referral_events
+    FOR SELECT TO authenticated USING (private.is_admin());
+DROP POLICY IF EXISTS "referral_events: admin insert" ON public.referral_events;
+CREATE POLICY "referral_events: admin insert" ON public.referral_events
+    FOR INSERT TO authenticated WITH CHECK (private.is_admin());
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+    public.referral_campaigns,
+    public.referral_marketers,
+    public.referral_rewards,
+    public.referral_payouts,
+    public.referral_events,
+    public.referrals
+TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION private.generate_referral_code(p_full_name TEXT)
+RETURNS TEXT
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_seed TEXT;
+    v_code TEXT;
+BEGIN
+    v_seed := UPPER(REGEXP_REPLACE(
+        COALESCE(NULLIF(SPLIT_PART(TRIM(p_full_name), ' ', 1), ''), 'USER'),
+        '[^A-Z0-9]', '', 'g'
+    ));
+    v_seed := LEFT(COALESCE(NULLIF(v_seed, ''), 'USER'), 5);
+
+    LOOP
+        v_code := v_seed || UPPER(SUBSTRING(REPLACE(gen_random_uuid()::TEXT, '-', '') FROM 1 FOR 4));
+        EXIT WHEN NOT EXISTS (
+            SELECT 1 FROM public.referral_marketers WHERE UPPER(referral_code) = v_code
+        ) AND NOT EXISTS (
+            SELECT 1 FROM public.profiles WHERE UPPER(referral_code) = v_code
+        );
+    END LOOP;
+    RETURN v_code;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION private.generate_referral_code(TEXT) TO service_role;
+REVOKE ALL ON FUNCTION private.generate_referral_code(TEXT) FROM PUBLIC, anon, authenticated;
+GRANT USAGE ON SCHEMA private TO service_role;
+
+-- END MERGED FILE: patch_marketer_department.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_needs_provider_finance_categories.sql
+-- ============================================================================
+
+-- Add the latest Provider Services finance categories to Needs posting.
+-- Safe to apply alongside the provider catalog split patch; all statements
+-- are idempotent.
+
+begin;
+
+insert into public.need_categories
+  (slug, name, icon, description, sort_order, is_active,
+   provider_verification_required)
+values
+  ('investment_services', 'Investment Services', '📈',
+   'Investment brokerage, investment guidance and related services.', 20, true, false),
+  ('investment_opportunities', 'Investment Opportunities', '🤝',
+   'Investor networks, introductions and startup support services.', 21, true, false),
+  ('forex_money_services', 'Forex & Money Services', '💱',
+   'Currency exchange, forex services and money transfer.', 22, true, false),
+  ('savings_cooperatives', 'Savings & Cooperatives', '🏦',
+   'SACCOs, savings groups, VSLAs and cooperatives.', 23, true, false)
+on conflict (slug) do update set
+  name = excluded.name,
+  icon = excluded.icon,
+  description = excluded.description,
+  sort_order = excluded.sort_order,
+  is_active = true,
+  provider_verification_required = excluded.provider_verification_required;
+
+-- These capabilities already exist in the Needs catalog under the former
+-- financial_services category. Keep their stable slugs and IDs for existing
+-- provider declarations while making them available under their new categories.
+with category_moves(capability_slug, target_category_slug) as (values
+  ('forex_currency_exchange', 'forex_money_services'),
+  ('forex_trading_training', 'forex_money_services'),
+  ('forex_trading_brokerage', 'forex_money_services'),
+  ('money_transfer', 'forex_money_services'),
+  ('sacco_services', 'savings_cooperatives'),
+  ('vsla_groups', 'savings_cooperatives'),
+  ('cooperative_societies', 'savings_cooperatives'),
+  ('group_savings_chamas', 'savings_cooperatives'),
+  ('sacco_microfinance', 'savings_cooperatives'),
+  ('investment_stocks_shares', 'investment_services'),
+  ('investment_bonds_treasury_bills', 'investment_services'),
+  ('investment_precious_metals', 'investment_services'),
+  ('investment_brokerage', 'investment_services'),
+  ('investment_advisory', 'investment_services'),
+  ('financial_advisory', 'investment_services'),
+  ('angel_investor_network', 'investment_opportunities'),
+  ('startup_advisory', 'investment_opportunities'),
+  ('investor_introductions', 'investment_opportunities'),
+  ('incubator_accelerator', 'investment_opportunities'),
+  ('work_angel_investor', 'investment_opportunities'),
+  ('work_business_mentor', 'investment_opportunities')
+)
+update public.need_capabilities capability
+set category_slug = move.target_category_slug,
+    ui_group_slug = move.target_category_slug
+from category_moves move
+where capability.slug = move.capability_slug
+  and capability.category_slug = 'financial_services';
+
+commit;
+
+-- END MERGED FILE: patch_needs_provider_finance_categories.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_offer_count_trigger_security.sql
+-- ============================================================================
+
+-- Run after schema.sql on existing databases. Offer-count triggers must update
+-- parent listing counters even when the caller cannot update those listings.
+BEGIN;
+
+CREATE OR REPLACE FUNCTION public.trg_fn_sync_offer_count()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $function$
+DECLARE
+  v_request_id uuid;
+BEGIN
+  v_request_id := COALESCE(NEW.request_id, OLD.request_id);
+
+  UPDATE public.loan_requests lr
+  SET number_of_offers = (
+    SELECT COUNT(*)::integer
+    FROM public.loan_offers lo
+    WHERE lo.request_id = v_request_id
+      AND lo.status = 'pending'
+  )
+  WHERE lr.id = v_request_id;
+
+  RETURN COALESCE(NEW, OLD);
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.trg_fn_sync_forex_offer_count()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $function$
+DECLARE
+  v_request_id uuid;
+BEGIN
+  v_request_id := COALESCE(NEW.request_id, OLD.request_id);
+
+  UPDATE public.forex_requests fr
+  SET number_of_offers = (
+    SELECT COUNT(*)::integer
+    FROM public.forex_offers fo
+    WHERE fo.request_id = v_request_id
+      AND fo.status = 'pending'
+  )
+  WHERE fr.id = v_request_id;
+
+  RETURN COALESCE(NEW, OLD);
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION public.trg_fn_sync_offer_count()
+  FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.trg_fn_sync_forex_offer_count()
+  FROM PUBLIC, anon, authenticated;
+
+COMMIT;
+
+-- END MERGED FILE: patch_offer_count_trigger_security.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_owner_view_inactive_provider_capabilities.sql
+-- ============================================================================
+
+-- Allow capability owners to view their own inactive/proof-pending
+-- provider_capabilities rows (while still enforcing market/plan visibility)
+-- so roles awaiting proof approval appear immediately on Provider Services.
+-- Safe to rerun in the Supabase SQL editor.
+
+BEGIN;
+
+DO $$
+BEGIN
+  IF to_regclass('public.provider_capabilities') IS NULL
+     OR to_regprocedure('private.is_admin()') IS NULL
+     OR to_regprocedure('private.provider_service_is_market_visible(text, uuid, uuid)') IS NULL THEN
+    RAISE EXCEPTION 'Apply the provider_capabilities and category market control schemas first.';
+  END IF;
+END;
+$$;
+
+DROP POLICY IF EXISTS "Provider capabilities visible for active market categories" ON public.provider_capabilities;
+CREATE POLICY "Provider capabilities visible for active market categories"
+  ON public.provider_capabilities FOR SELECT
+  USING (
+    private.is_admin()
+    OR (
+      (is_active OR user_id = auth.uid())
+      AND private.provider_service_is_market_visible(capability_slug, user_id, auth.uid())
+    )
+  );
+
+COMMIT;
+
+-- END MERGED FILE: patch_owner_view_inactive_provider_capabilities.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_per_country_loan_forex_controls.sql
+-- ============================================================================
+
+-- Enforce per-country and global category availability (from need_categories and
+-- need_category_country_settings) on Loan and Forex listings and request posting.
+-- Needs listings, Needs posting, and Provider Services already enforce these rules
+-- via sql/patch_category_market_control.sql.
+-- Idempotent: safe to re-run.
+
+BEGIN;
+
+DO $$
+BEGIN
+  IF to_regclass('public.need_categories') IS NULL
+     OR to_regclass('public.need_category_country_settings') IS NULL
+     OR to_regclass('public.loan_requests') IS NULL
+     OR to_regclass('public.forex_requests') IS NULL
+     OR to_regprocedure('private.category_is_enabled_for_country(text,text)') IS NULL
+     OR to_regprocedure('private.category_plan_is_allowed(text,text)') IS NULL THEN
+    RAISE EXCEPTION 'Apply sql/patch_category_market_control.sql and sql/patch_unify_loans_forex_under_needs.sql first.';
+  END IF;
+END;
+$$;
+
+-- 1. Enforce market/category availability on loan_requests posting
+CREATE OR REPLACE FUNCTION private.trg_fn_enforce_loan_category_market()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, private, pg_temp
+AS $$
+DECLARE
+  v_category_active BOOLEAN;
+  v_user_plan TEXT;
+BEGIN
+  SELECT c.is_active INTO v_category_active
+  FROM public.need_categories c
+  WHERE c.slug = 'financial_services';
+
+  IF COALESCE(v_category_active, FALSE) = FALSE
+     OR NOT private.category_is_enabled_for_country('financial_services', NEW.country) THEN
+    RAISE EXCEPTION 'Loans and Financing is currently disabled in %.', NEW.country
+      USING ERRCODE = 'P0001';
+  END IF;
+
+  v_user_plan := private.user_subscription_plan(NEW.borrower_id);
+  IF NOT private.category_plan_is_allowed('financial_services', v_user_plan) THEN
+    RAISE EXCEPTION 'Loans and Financing is not available on your current plan.'
+      USING ERRCODE = 'P0001';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_enforce_loan_category_market ON public.loan_requests;
+CREATE TRIGGER trg_enforce_loan_category_market
+  BEFORE INSERT ON public.loan_requests
+  FOR EACH ROW
+  EXECUTE FUNCTION private.trg_fn_enforce_loan_category_market();
+
+-- 2. Enforce market/category availability on forex_requests posting
+CREATE OR REPLACE FUNCTION private.trg_fn_enforce_forex_category_market()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, private, pg_temp
+AS $$
+DECLARE
+  v_category_active BOOLEAN;
+  v_user_plan TEXT;
+BEGIN
+  SELECT c.is_active INTO v_category_active
+  FROM public.need_categories c
+  WHERE c.slug = 'forex_money_services';
+
+  IF COALESCE(v_category_active, FALSE) = FALSE
+     OR NOT private.category_is_enabled_for_country('forex_money_services', NEW.country) THEN
+    RAISE EXCEPTION 'Forex and Money Services is currently disabled in %.', NEW.country
+      USING ERRCODE = 'P0001';
+  END IF;
+
+  v_user_plan := private.user_subscription_plan(NEW.requester_id);
+  IF NOT private.category_plan_is_allowed('forex_money_services', v_user_plan) THEN
+    RAISE EXCEPTION 'Forex and Money Services is not available on your current plan.'
+      USING ERRCODE = 'P0001';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_enforce_forex_category_market ON public.forex_requests;
+CREATE TRIGGER trg_enforce_forex_category_market
+  BEFORE INSERT ON public.forex_requests
+  FOR EACH ROW
+  EXECUTE FUNCTION private.trg_fn_enforce_forex_category_market();
+
+-- 3. Filter v_loan_listings by need_categories ('financial_services') and country availability
+--    Preserve the exact live column list via pg_get_viewdef to avoid 42P16 column-mismatch errors.
+DO $$
+DECLARE
+  v_def TEXT;
+  v_filter TEXT := $f$
+  AND EXISTS (
+    SELECT 1
+    FROM public.need_categories category
+    WHERE category.slug = 'financial_services'
+      AND category.is_active
+      AND private.category_is_enabled_for_country('financial_services', lr.country)
+      AND private.category_plan_is_allowed('financial_services', private.user_subscription_plan(p.id))
+      AND (
+        private.is_admin()
+        OR private.category_plan_is_allowed('financial_services', private.user_subscription_plan(auth.uid()))
+      )
+  )$f$;
+BEGIN
+  IF to_regclass('public.v_loan_listings') IS NOT NULL THEN
+    v_def := pg_get_viewdef('public.v_loan_listings'::regclass, true);
+    IF v_def NOT ILIKE '%category_is_enabled_for_country%' THEN
+      v_def := regexp_replace(v_def, ';\s*$', '');
+      EXECUTE 'CREATE OR REPLACE VIEW public.v_loan_listings AS ' || v_def || v_filter;
+    END IF;
+  END IF;
+END;
+$$;
+
+-- 4. Filter v_forex_listings by need_categories ('forex_money_services') and country availability
+DO $$
+DECLARE
+  v_def TEXT;
+  v_filter TEXT := $f$
+  AND EXISTS (
+    SELECT 1
+    FROM public.need_categories category
+    WHERE category.slug = 'forex_money_services'
+      AND category.is_active
+      AND private.category_is_enabled_for_country('forex_money_services', fr.country)
+      AND private.category_plan_is_allowed('forex_money_services', private.user_subscription_plan(p.id))
+      AND (
+        private.is_admin()
+        OR private.category_plan_is_allowed('forex_money_services', private.user_subscription_plan(auth.uid()))
+      )
+  )$f$;
+BEGIN
+  IF to_regclass('public.v_forex_listings') IS NOT NULL THEN
+    v_def := pg_get_viewdef('public.v_forex_listings'::regclass, true);
+    IF v_def NOT ILIKE '%category_is_enabled_for_country%' THEN
+      v_def := regexp_replace(v_def, ';\s*$', '');
+      EXECUTE 'CREATE OR REPLACE VIEW public.v_forex_listings AS ' || v_def || v_filter;
+    END IF;
+  END IF;
+END;
+$$;
+
+COMMIT;
+
+-- END MERGED FILE: patch_per_country_loan_forex_controls.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_pets_animal_company_services.sql
+-- ============================================================================
+
+-- Add company-selectable offerings for Pets & Animal Services.
+-- Run after the Pets & Animal Services catalog patch has created the category
+-- and added capability_type/service group columns to need_capabilities.
+begin;
+
+insert into public.need_capabilities (
+  slug,
+  category_slug,
+  name,
+  is_active,
+  ui_group_slug,
+  sort_order,
+  service_group_slug,
+  service_group_name,
+  service_sort_order,
+  capability_type,
+  verification_policy
+) values
+  ('animal_veterinary_care', 'pets_animal_services', 'Veterinary care', true,
+   'pets_animal_services', 1, 'clinical_care', 'Clinical care', 10, 'service', 'open'),
+  ('animal_herd_health', 'pets_animal_services', 'Livestock herd health and vaccination', true,
+   'pets_animal_services', 2, 'clinical_care', 'Clinical care', 20, 'service', 'open'),
+  ('pet_training_behaviour', 'pets_animal_services', 'Pet training and behaviour support', true,
+   'pets_animal_services', 3, 'pet_care', 'Pet care', 10, 'service', 'open'),
+  ('pet_grooming', 'pets_animal_services', 'Pet grooming', true,
+   'pets_animal_services', 4, 'pet_care', 'Pet care', 20, 'service', 'open'),
+  ('pet_sitting', 'pets_animal_services', 'In-home pet sitting and visits', true,
+   'pets_animal_services', 5, 'pet_care', 'Pet care', 30, 'service', 'open'),
+  ('pet_boarding', 'pets_animal_services', 'Pet boarding', true,
+   'pets_animal_services', 6, 'pet_care', 'Pet care', 40, 'service', 'open'),
+  ('dog_walking', 'pets_animal_services', 'Dog walking', true,
+   'pets_animal_services', 7, 'pet_care', 'Pet care', 50, 'service', 'open'),
+  ('animal_transport', 'pets_animal_services', 'Animal transport', true,
+   'pets_animal_services', 8, 'animal_services', 'Animal services', 10, 'service', 'open'),
+  ('animal_breeding', 'pets_animal_services', 'Responsible animal breeding', true,
+   'pets_animal_services', 9, 'animal_services', 'Animal services', 20, 'service', 'open'),
+  ('animal_nutrition_advice', 'pets_animal_services', 'Animal nutrition advice', true,
+   'pets_animal_services', 10, 'animal_services', 'Animal services', 30, 'service', 'open')
+on conflict (slug) do update set
+  category_slug = excluded.category_slug,
+  name = excluded.name,
+  is_active = excluded.is_active,
+  ui_group_slug = excluded.ui_group_slug,
+  sort_order = excluded.sort_order,
+  service_group_slug = excluded.service_group_slug,
+  service_group_name = excluded.service_group_name,
+  service_sort_order = excluded.service_sort_order,
+  capability_type = excluded.capability_type,
+  verification_policy = excluded.verification_policy;
+
+commit;
+
+-- END MERGED FILE: patch_pets_animal_company_services.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_pets_animal_services_tier_b.sql
+-- ============================================================================
+
+-- Pets & Animal Services is Tier B for ordinary care. Require phone
+-- verification for category entry, and identity KYC for higher-risk
+-- capability declarations. Existing role evidence policies continue to
+-- require veterinary registration and review relevant animal credentials.
+
+begin;
+
+update public.verification_requirements
+set identity_required = false,
+    phone_required = true,
+    provider_verification_required = false,
+    evidence_requirements = '[]'::jsonb,
+    is_active = true,
+    updated_at = now()
+where scope_type = 'category'
+  and scope_id = 'pets_animal_services';
+
+insert into public.verification_requirements
+  (scope_type, scope_id, identity_required, phone_required,
+   provider_verification_required, evidence_requirements, is_active)
+select 'category', 'pets_animal_services', false, true, false, '[]'::jsonb, true
+where not exists (
+  select 1 from public.verification_requirements
+  where scope_type = 'category'
+    and scope_id = 'pets_animal_services'
+);
+
+-- Capability-specific identity checks for clinical and higher-risk animal
+-- services. Credential evidence remains a separate provider review.
+update public.verification_requirements
+set identity_required = true,
+    phone_required = false,
+    provider_verification_required = false,
+    is_active = true,
+    updated_at = now()
+where scope_type = 'capability'
+  and scope_id in (
+    'animal_veterinary_care',
+    'animal_herd_health',
+    'animal_transport',
+    'animal_breeding',
+    'work_veterinarian',
+    'work_veterinary_livestock_officer'
+  );
+
+insert into public.verification_requirements
+  (scope_type, scope_id, identity_required, phone_required,
+   provider_verification_required, evidence_requirements, is_active)
+select 'capability', capability_slug, true, false, false, '[]'::jsonb, true
+from unnest(array[
+  'animal_veterinary_care',
+  'animal_herd_health',
+  'animal_transport',
+  'animal_breeding',
+  'work_veterinarian',
+  'work_veterinary_livestock_officer'
+]) as capabilities(capability_slug)
+where not exists (
+  select 1 from public.verification_requirements r
+  where r.scope_type = 'capability'
+    and r.scope_id = capability_slug
+);
+
+-- Replace the legacy blanket provider KYC trigger with the existing
+-- hierarchical rule evaluator, keeping the server as the source of truth.
+create or replace function private.trg_enforce_provider_capability_identity()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_category_slug text;
+  v_check jsonb;
+begin
+  select category_slug into v_category_slug
+  from public.need_capabilities
+  where slug = new.capability_slug;
+
+  if v_category_slug is null then
+    raise exception 'Provider capability category was not found.'
+      using errcode = 'P0215';
+  end if;
+
+  v_check := private.check_verification_requirement(
+    new.user_id,
+    'declare_provider_capability',
+    v_category_slug,
+    new.capability_slug
+  );
+
+  if not coalesce((v_check->>'allowed')::boolean, false) then
+    raise exception 'Cannot declare provider capability: %',
+      coalesce(v_check->>'reason', 'verification_required')
+      using errcode = 'P0213';
+  end if;
+
+  return new;
+end;
+$$;
+
+commit;
+
+-- END MERGED FILE: patch_pets_animal_services_tier_b.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_progressive_need_posting_verification.sql
+-- ============================================================================
+
+-- Allow phone-verified users to post ordinary Needs without identity KYC.
+-- Loans and Forex keep their existing identity-verification requirements.
+-- Apply after the central verification schema and Needs request tables exist.
+-- Safe to rerun.
+
+begin;
+
+-- The central RPC is also used by the client gate. Set the ordinary Needs
+-- posting rule explicitly, including the phone requirement enforced at signup.
+insert into public.verification_requirements (
+  scope_type,
+  scope_id,
+  provider_type,
+  identity_required,
+  phone_required,
+  provider_verification_required,
+  evidence_requirements,
+  required_evidence,
+  is_active
+)
+values (
+  'activity',
+  'need_request',
+  'both',
+  false,
+  true,
+  false,
+  '[]'::jsonb,
+  array[]::text[],
+  true
+)
+on conflict (scope_type, scope_id, provider_type) do update set
+  identity_required = false,
+  phone_required = true,
+  provider_verification_required = false,
+  is_active = true,
+  updated_at = now();
+
+-- Remove the legacy blanket KYC trigger from Needs and replace it with the
+-- phone check already satisfied by users who complete phone verification
+-- during registration. Keep this server-side check for direct API writes.
+drop trigger if exists trg_enforce_need_request_identity on public.needs_requests;
+
+create or replace function private.trg_require_phone_verified_need_request()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, private, pg_temp
+as $$
+begin
+  if new.requester_id is null or not exists (
+    select 1
+    from public.profiles p
+    where p.id = new.requester_id
+      and p.phone_verified_at is not null
+  ) then
+    raise exception 'Phone verification required before posting a request.'
+      using errcode = 'P0213';
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function private.trg_require_phone_verified_need_request() from public, anon, authenticated;
+
+drop trigger if exists trg_require_phone_verified_need_request on public.needs_requests;
+create trigger trg_require_phone_verified_need_request
+  before insert on public.needs_requests
+  for each row execute function private.trg_require_phone_verified_need_request();
+
+commit;
+
+-- END MERGED FILE: patch_progressive_need_posting_verification.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_property_real_estate_identity_kyc.sql
+-- ============================================================================
+
+-- Property & Real Estate is Tier C. Require approved identity KYC for
+-- provider capability declarations before the provider identity chooser.
+-- This category rule also supports the existing verification requirements
+-- RPC and client fallback evaluator.
+
+begin;
+
+update public.verification_requirements
+set identity_required = true,
+    phone_required = false,
+    provider_verification_required = false,
+    evidence_requirements = '[]'::jsonb,
+    is_active = true,
+    updated_at = now()
+where scope_type = 'category'
+  and scope_id = 'property_real_estate';
+
+-- Avoid assuming a particular unique index. Newer installations include
+-- provider_type in the unique index; older ones use (scope_type, scope_id).
+insert into public.verification_requirements
+  (scope_type, scope_id, identity_required, phone_required,
+   provider_verification_required, evidence_requirements, is_active)
+select 'category', 'property_real_estate', true, false, false, '[]'::jsonb, true
+where not exists (
+  select 1
+  from public.verification_requirements
+  where scope_type = 'category'
+    and scope_id = 'property_real_estate'
+);
+
+commit;
+
+-- END MERGED FILE: patch_property_real_estate_identity_kyc.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_provider_role_evidence_missing_file_error.sql
+-- ============================================================================
+
+-- Give a missing uploaded role-evidence object its own error code.
+-- P0213 is reserved for the evidence upload rate limit and has a matching
+-- user-facing app message. Keep this RPC body in sync with sql/patch.sql.
+begin;
+
+create or replace function public.submit_provider_role_qualification_evidence(
+  p_provider_capability_id uuid,
+  p_role_slug text,
+  p_qualification_slug text,
+  p_evidence_object_path text
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public, private, storage
+as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_capability_slug text;
+  v_claim_id uuid;
+  v_claim_status text;
+begin
+  if v_user_id is null then
+    raise exception 'Not authenticated.' using errcode = '42501';
+  end if;
+
+  select pc.capability_slug, claim.id, claim.status
+  into v_capability_slug, v_claim_id, v_claim_status
+  from public.provider_capabilities pc
+  join public.provider_role_qualification_claims claim
+    on claim.provider_capability_id = pc.id
+  join public.role_qualifications rq
+    on rq.role_slug = claim.role_slug
+   and rq.slug = claim.qualification_slug
+  where pc.id = p_provider_capability_id
+    and pc.user_id = v_user_id
+    and claim.role_slug = p_role_slug
+    and claim.qualification_slug = p_qualification_slug
+    and claim.is_claimed
+    and rq.is_evidence
+  for update of claim;
+
+  if not found then
+    raise exception 'Claim not found or this qualification does not accept evidence.'
+      using errcode = 'P0212';
+  end if;
+  if v_claim_status = 'verified' then
+    raise exception 'Approved qualification evidence cannot be replaced.'
+      using errcode = 'P0206';
+  end if;
+
+  if p_evidence_object_path is null
+     or position('..' in p_evidence_object_path) > 0
+     or left(
+       p_evidence_object_path,
+       length('evidence/' || v_user_id::text || '/' || v_capability_slug || '/')
+     ) <> ('evidence/' || v_user_id::text || '/' || v_capability_slug || '/') then
+    raise exception 'Evidence must be stored in the provider''s private capability folder.'
+      using errcode = '22023';
+  end if;
+
+  if not exists (
+    select 1
+    from storage.objects so
+    where so.bucket_id = 'provider-evidence'
+      and so.name = p_evidence_object_path
+  ) then
+    raise exception 'Uploaded provider evidence was not found in private storage.'
+      using errcode = 'P0220';
+  end if;
+
+  update public.provider_role_qualification_claims
+  set status = 'pending_review',
+      evidence_object_path = p_evidence_object_path,
+      reject_reason = null,
+      expires_at = null,
+      reviewed_by = null,
+      reviewed_at = null,
+      updated_at = now()
+  where id = v_claim_id;
+
+  return v_claim_id;
+end;
+$$;
+
+revoke all on function public.submit_provider_role_qualification_evidence(uuid, text, text, text)
+  from public, anon;
+grant execute on function public.submit_provider_role_qualification_evidence(uuid, text, text, text)
+  to authenticated;
+
+commit;
+
+-- END MERGED FILE: patch_provider_role_evidence_missing_file_error.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_provider_role_qualification_admin_permissions.sql
+-- ============================================================================
+
+-- Allow the admin API's server-only fallback to review submitted role claims.
+BEGIN;
+
+DO $$
+BEGIN
+  IF to_regclass('public.provider_role_qualification_claims') IS NULL
+     OR to_regclass('public.audit_logs') IS NULL THEN
+    RAISE EXCEPTION 'Apply the provider role qualification and audit schemas first.';
+  END IF;
+END;
+$$;
+
+GRANT SELECT (id, status)
+  ON public.provider_role_qualification_claims TO service_role;
+GRANT UPDATE (status, reject_reason, expires_at, reviewed_by, reviewed_at, updated_at)
+  ON public.provider_role_qualification_claims TO service_role;
+GRANT INSERT ON public.audit_logs TO service_role;
+
+COMMIT;
+
+-- END MERGED FILE: patch_provider_role_qualification_admin_permissions.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_provider_role_qualifications_optional.sql
+-- ============================================================================
+
+-- Provider role qualifications are optional profile details. They may be
+-- submitted as evidence for review, but they must not block saving a role or
+-- declaring a work capability. Category identity KYC rules remain in force.
+
+begin;
+
+update public.role_qualifications
+set is_required_proof = false
+where is_required_proof = true;
+
+update public.need_capabilities
+set verification_policy = 'optional_proof'
+where capability_type = 'work'
+  and verification_policy = 'required_proof';
+
+update public.verification_requirements r
+set provider_verification_required = false,
+    updated_at = now()
+where r.scope_type = 'capability'
+  and r.scope_id in (
+    select nc.slug
+    from public.need_capabilities nc
+    where nc.capability_type = 'work'
+  );
+
+commit;
+
+-- END MERGED FILE: patch_provider_role_qualifications_optional.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_provider_subscription_rpc_public_name.sql
+-- ============================================================================
+
+-- Return the public Provider plan name from the subscription RPC while
+-- preserving the legacy `lender` value in subscriptions and its enum.
+BEGIN;
+
+CREATE OR REPLACE FUNCTION public.get_my_subscription_plan()
+RETURNS TEXT
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_plan TEXT;
+BEGIN
+    SELECT CASE plan::TEXT
+               WHEN 'lender' THEN 'provider'
+               ELSE plan::TEXT
+           END
+    INTO v_plan
+    FROM public.subscriptions
+    WHERE user_id = auth.uid()
+      AND status = 'active'
+    ORDER BY created_at DESC
+    LIMIT 1;
+
+    IF v_plan IS NULL THEN
+        RETURN 'free';
+    END IF;
+    RETURN v_plan;
+END;
+$$;
+
+COMMIT;
+
+-- END MERGED FILE: patch_provider_subscription_rpc_public_name.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_public_need_categories_rpc.sql
+-- ============================================================================
+
+-- Replace the public category RPC with its updated return columns.
+
+DROP FUNCTION IF EXISTS public.get_public_need_categories(TEXT);
+
+CREATE FUNCTION public.get_public_need_categories(p_country_code TEXT)
+RETURNS TABLE (
+  slug TEXT,
+  name TEXT,
+  icon TEXT,
+  sort_order INTEGER,
+  verification_tier TEXT,
+  allowed_plans TEXT[]
+)
+LANGUAGE SQL
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT
+    category.slug,
+    category.name,
+    category.icon,
+    category.sort_order,
+    category.verification_tier,
+    category.allowed_plans
+  FROM public.need_categories AS category
+  WHERE category.is_active
+    AND private.category_is_enabled_for_country(category.slug, p_country_code)
+    AND (
+      private.is_admin()
+      OR private.category_plan_is_allowed(
+        category.slug,
+        private.user_subscription_plan(auth.uid())
+      )
+    )
+  ORDER BY category.sort_order, category.name;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.get_public_need_categories(TEXT)
+  TO anon, authenticated;
+
+-- END MERGED FILE: patch_public_need_categories_rpc.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_raise_provider_evidence_upload_limit.sql
+-- ============================================================================
+
+-- Raise the provider evidence upload throttle for cloud testing.
+-- Run this in the Supabase SQL editor for cloud testing.
+begin;
+
+do $$
+declare
+  v_function regprocedure := to_regprocedure(
+    'private.save_company_category_internal(text,text[],text[],jsonb,jsonb)'
+  );
+  v_definition text;
+begin
+  if v_function is null then
+    raise exception 'private.save_company_category_internal was not found.';
+  end if;
+
+  v_definition := pg_get_functiondef(v_function);
+
+  if position('v_recent_uploads >= 10000' in v_definition) > 0 then
+    return;
+  end if;
+  if position('v_recent_uploads >= 20' in v_definition) = 0
+     and position('v_recent_uploads >= 100' in v_definition) = 0 then
+    raise exception 'Expected upload limit check was not found; no change applied.';
+  end if;
+
+  if position('v_recent_uploads >= 20' in v_definition) > 0 then
+    execute replace(
+      v_definition,
+      'v_recent_uploads >= 20',
+      'v_recent_uploads >= 10000'
+    );
+  else
+    execute replace(
+      v_definition,
+      'v_recent_uploads >= 100',
+      'v_recent_uploads >= 10000'
+    );
+  end if;
+end;
+$$;
+
+commit;
+
+-- END MERGED FILE: patch_raise_provider_evidence_upload_limit.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_rename_business_professional_category_slug.sql
+-- ============================================================================
+
+-- Rename the Business & Professional Services category slug and retain all
+-- existing Needs, provider, and category references.
+begin;
+
+insert into public.need_categories (slug, name, icon, sort_order, is_active)
+select
+  'business_professional_services',
+  'Business & Professional Services',
+  icon,
+  sort_order,
+  is_active
+from public.need_categories
+where slug = 'professional_services'
+on conflict (slug) do update
+set name = excluded.name,
+    icon = excluded.icon,
+    sort_order = excluded.sort_order,
+    is_active = excluded.is_active;
+
+-- Preserve existing records even if this category is disabled in some markets.
+ALTER TABLE public.needs_requests
+  DISABLE TRIGGER zz_enforce_need_category_market;
+ALTER TABLE public.need_offers
+  DISABLE TRIGGER zz_enforce_need_offer_category_market;
+ALTER TABLE public.provider_capabilities
+  DISABLE TRIGGER zz_enforce_provider_service_category_market;
+
+do $$
+declare
+  column_record record;
+begin
+  for column_record in
+    select c.table_schema, c.table_name, c.column_name
+    from information_schema.columns c
+    join information_schema.tables t
+      on t.table_schema = c.table_schema
+     and t.table_name = c.table_name
+    where c.table_schema = 'public'
+      and t.table_type = 'BASE TABLE'
+      and c.column_name in ('category_slug', 'need_category_slug')
+  loop
+    execute format(
+      'update %I.%I set %I = %L where %I = %L',
+      column_record.table_schema,
+      column_record.table_name,
+      column_record.column_name,
+      'business_professional_services',
+      column_record.column_name,
+      'professional_services'
+    );
+  end loop;
+end;
+$$;
+
+ALTER TABLE public.needs_requests
+  ENABLE TRIGGER zz_enforce_need_category_market;
+ALTER TABLE public.need_offers
+  ENABLE TRIGGER zz_enforce_need_offer_category_market;
+ALTER TABLE public.provider_capabilities
+  ENABLE TRIGGER zz_enforce_provider_service_category_market;
+
+update public.system_settings
+set setting_key = 'needs_default_duration_business_professional_services_days'
+where setting_key = 'needs_default_duration_professional_services_days'
+  and not exists (
+    select 1 from public.system_settings existing
+    where existing.setting_key = 'needs_default_duration_business_professional_services_days'
+  );
+
+delete from public.need_categories
+where slug = 'professional_services';
+
+commit;
+
+-- END MERGED FILE: patch_rename_business_professional_category_slug.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_rename_procurement_category_slug.sql
+-- ============================================================================
+
+-- Rename the category key while preserving existing Needs and provider links.
+-- Run once on databases created before the procurement_sourcing slug change.
+begin;
+
+insert into public.need_categories (slug, name, icon, sort_order, is_active)
+select 'procurement_sourcing', 'Procurement & Sourcing', icon, sort_order, is_active
+from public.need_categories
+where slug = 'specialized_products'
+on conflict (slug) do update
+set name = excluded.name,
+    icon = excluded.icon,
+    sort_order = excluded.sort_order,
+    is_active = excluded.is_active;
+
+-- Existing requests and provider registrations must retain their current
+-- market availability even when the renamed slug is not enabled for posting.
+ALTER TABLE public.needs_requests
+  DISABLE TRIGGER zz_enforce_need_category_market;
+ALTER TABLE public.need_offers
+  DISABLE TRIGGER zz_enforce_need_offer_category_market;
+ALTER TABLE public.provider_capabilities
+  DISABLE TRIGGER zz_enforce_provider_service_category_market;
+
+do $$
+declare
+  column_record record;
+begin
+  -- Update every conventional category reference after the replacement row
+  -- exists, so foreign keys remain valid throughout the migration.
+  for column_record in
+    select c.table_schema, c.table_name, c.column_name
+    from information_schema.columns c
+    join information_schema.tables t
+      on t.table_schema = c.table_schema
+     and t.table_name = c.table_name
+    where c.table_schema = 'public'
+      and t.table_type = 'BASE TABLE'
+      and c.column_name in ('category_slug', 'need_category_slug')
+  loop
+    execute format(
+      'update %I.%I set %I = %L where %I = %L',
+      column_record.table_schema,
+      column_record.table_name,
+      column_record.column_name,
+      'procurement_sourcing',
+      column_record.column_name,
+      'specialized_products'
+    );
+  end loop;
+end;
+$$;
+
+ALTER TABLE public.needs_requests
+  ENABLE TRIGGER zz_enforce_need_category_market;
+ALTER TABLE public.need_offers
+  ENABLE TRIGGER zz_enforce_need_offer_category_market;
+ALTER TABLE public.provider_capabilities
+  ENABLE TRIGGER zz_enforce_provider_service_category_market;
+
+update public.system_settings
+set setting_key = 'needs_default_duration_procurement_sourcing_days'
+where setting_key = 'needs_default_duration_specialized_products_days'
+  and not exists (
+    select 1 from public.system_settings existing
+    where existing.setting_key = 'needs_default_duration_procurement_sourcing_days'
+  );
+
+delete from public.need_categories
+where slug = 'specialized_products';
+
+commit;
+
+-- END MERGED FILE: patch_rename_procurement_category_slug.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_restore_required_work_role_proofs.sql
+-- ============================================================================
+
+-- Restore required_proof policy on exclusive work roles (e.g. security_specialist)
+-- so they render pale until their qualification proof is approved in backend
+-- and golden once verified, without blocking initial capability declaration.
+-- Safe to rerun in the Supabase SQL editor.
+
+begin;
+
+with required_role_proofs(role_slug, qualification_slug, capability_slug) as (
+  values
+    ('security_specialist', 'cissp_cism', 'work_security_specialist'),
+    ('accountant_finance_officer', 'practising_certificate', 'work_accountant_finance_officer'),
+    ('lawyer_legal_officer', 'bar_admission_practising_certificate', 'work_lawyer_legal_officer'),
+    ('engineer', 'registered_with_engineers_board', 'work_engineer'),
+    ('architect_designer', 'registered_architect', 'work_architect_designer'),
+    ('teacher_tutor', 'registered_with_teaching_board', 'work_teacher_tutor'),
+    ('vocational_trainer', 'trade_certificate', 'work_vocational_trainer'),
+    ('site_manager', 'safety_certification_osha', 'work_site_manager'),
+    ('foreman_supervisor', 'trade_test_certificate', 'work_foreman_supervisor'),
+    ('skilled_tradesperson', 'trade_test_grade_i_ii_iii', 'work_skilled_tradesperson'),
+    ('surveyor', 'registered_surveyor', 'work_surveyor'),
+    ('solar_electrical_technician', 'electrical_licence', 'work_solar_electrical_technician'),
+    ('energy_engineer', 'registered_engineer', 'work_energy_engineer'),
+    ('driver', 'valid_driving_licence_class', 'work_driver'),
+    ('driving_instructor', 'instructor_licence', 'work_driving_instructor'),
+    ('machine_operator', 'operator_licence_certificate', 'work_machine_operator'),
+    ('equipment_mechanic', 'mechanic_trade_certificate', 'work_equipment_mechanic'),
+    ('site_supervisor', 'safety_certification', 'work_site_supervisor'),
+    ('veterinary_livestock_officer', 'veterinary_licence', 'work_veterinary_livestock_officer'),
+    ('clearing_customs_agent', 'customs_clearing_licence', 'work_clearing_customs_agent'),
+    ('visa_assistance_specialist', 'travel_agency_licence', 'work_visa_assistance_specialist'),
+    ('tour_guide', 'tourism_board_guide_licence', 'work_tour_guide'),
+    ('driver_guide', 'valid_driving_licence_class', 'work_driver_guide'),
+    ('house_help', 'national_id', 'work_house_help'),
+    ('nanny', 'police_clearance', 'work_nanny'),
+    ('home_carer', 'caregiving_certificate', 'work_home_carer'),
+    ('home_cook', 'food_handler_certificate', 'work_home_cook'),
+    ('doctor', 'council_registration', 'work_doctor'),
+    ('nurse', 'council_registration', 'work_nurse'),
+    ('clinician', 'practising_licence', 'work_clinician'),
+    ('medical_specialist', 'specialist_registration', 'work_medical_specialist'),
+    ('optometrist', 'optometry_registration', 'work_optometrist'),
+    ('dentist', 'dental_council_registration', 'work_dentist'),
+    ('pharmacist', 'pharmacy_board_registration', 'work_pharmacist'),
+    ('lab_technician', 'lab_council_registration', 'work_lab_technician'),
+    ('physiotherapist', 'physiotherapy_registration', 'work_physiotherapist'),
+    ('counsellor', 'professional_registration', 'work_counsellor'),
+    ('nursing_assistant', 'assistant_certificate', 'work_nursing_assistant'),
+    ('hiv_counsellor', 'facility_authorisation', 'work_hiv_counsellor'),
+    ('caterer_chef', 'food_handler_certificate', 'work_caterer_chef'),
+    ('massage_therapist', 'massage_therapy_certificate', 'work_massage_therapist'),
+    ('spa_therapist', 'cosmetology_spa_certificate', 'work_spa_therapist'),
+    ('traditional_healer', 'association_registration', 'work_traditional_healer'),
+    ('duwah_practitioner', 'endorsement', 'work_duwah_practitioner'),
+    ('ceremony_officiant', 'endorsement', 'work_ceremony_officiant'),
+    ('angel_investor', 'identity_verification', 'work_angel_investor')
+)
+update public.role_qualifications q
+set is_evidence = true,
+    is_required_proof = true
+from required_role_proofs r
+where q.role_slug = r.role_slug
+  and q.slug = r.qualification_slug;
+
+with required_role_proofs(role_slug, qualification_slug, capability_slug) as (
+  values
+    ('security_specialist', 'cissp_cism', 'work_security_specialist'),
+    ('accountant_finance_officer', 'practising_certificate', 'work_accountant_finance_officer'),
+    ('lawyer_legal_officer', 'bar_admission_practising_certificate', 'work_lawyer_legal_officer'),
+    ('engineer', 'registered_with_engineers_board', 'work_engineer'),
+    ('architect_designer', 'registered_architect', 'work_architect_designer'),
+    ('teacher_tutor', 'registered_with_teaching_board', 'work_teacher_tutor'),
+    ('vocational_trainer', 'trade_certificate', 'work_vocational_trainer'),
+    ('site_manager', 'safety_certification_osha', 'work_site_manager'),
+    ('foreman_supervisor', 'trade_test_certificate', 'work_foreman_supervisor'),
+    ('skilled_tradesperson', 'trade_test_grade_i_ii_iii', 'work_skilled_tradesperson'),
+    ('surveyor', 'registered_surveyor', 'work_surveyor'),
+    ('solar_electrical_technician', 'electrical_licence', 'work_solar_electrical_technician'),
+    ('energy_engineer', 'registered_engineer', 'work_energy_engineer'),
+    ('driver', 'valid_driving_licence_class', 'work_driver'),
+    ('driving_instructor', 'instructor_licence', 'work_driving_instructor'),
+    ('machine_operator', 'operator_licence_certificate', 'work_machine_operator'),
+    ('equipment_mechanic', 'mechanic_trade_certificate', 'work_equipment_mechanic'),
+    ('site_supervisor', 'safety_certification', 'work_site_supervisor'),
+    ('veterinary_livestock_officer', 'veterinary_licence', 'work_veterinary_livestock_officer'),
+    ('clearing_customs_agent', 'customs_clearing_licence', 'work_clearing_customs_agent'),
+    ('visa_assistance_specialist', 'travel_agency_licence', 'work_visa_assistance_specialist'),
+    ('tour_guide', 'tourism_board_guide_licence', 'work_tour_guide'),
+    ('driver_guide', 'valid_driving_licence_class', 'work_driver_guide'),
+    ('house_help', 'national_id', 'work_house_help'),
+    ('nanny', 'police_clearance', 'work_nanny'),
+    ('home_carer', 'caregiving_certificate', 'work_home_carer'),
+    ('home_cook', 'food_handler_certificate', 'work_home_cook'),
+    ('doctor', 'council_registration', 'work_doctor'),
+    ('nurse', 'council_registration', 'work_nurse'),
+    ('clinician', 'practising_licence', 'work_clinician'),
+    ('medical_specialist', 'specialist_registration', 'work_medical_specialist'),
+    ('optometrist', 'optometry_registration', 'work_optometrist'),
+    ('dentist', 'dental_council_registration', 'work_dentist'),
+    ('pharmacist', 'pharmacy_board_registration', 'work_pharmacist'),
+    ('lab_technician', 'lab_council_registration', 'work_lab_technician'),
+    ('physiotherapist', 'physiotherapy_registration', 'work_physiotherapist'),
+    ('counsellor', 'professional_registration', 'work_counsellor'),
+    ('nursing_assistant', 'assistant_certificate', 'work_nursing_assistant'),
+    ('hiv_counsellor', 'facility_authorisation', 'work_hiv_counsellor'),
+    ('caterer_chef', 'food_handler_certificate', 'work_caterer_chef'),
+    ('massage_therapist', 'massage_therapy_certificate', 'work_massage_therapist'),
+    ('spa_therapist', 'cosmetology_spa_certificate', 'work_spa_therapist'),
+    ('traditional_healer', 'association_registration', 'work_traditional_healer'),
+    ('duwah_practitioner', 'endorsement', 'work_duwah_practitioner'),
+    ('ceremony_officiant', 'endorsement', 'work_ceremony_officiant'),
+    ('angel_investor', 'identity_verification', 'work_angel_investor')
+)
+update public.need_capabilities c
+set verification_policy = 'required_proof'
+from required_role_proofs r
+where c.slug = r.capability_slug;
+
+commit;
+
+-- END MERGED FILE: patch_restore_required_work_role_proofs.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_role_qualification_approval_gold_message.sql
+-- ============================================================================
+
+-- Update the provider role qualification approval message to recommend using
+-- GOLD for the approved work/service, rather than the professional title.
+-- Safe to apply independently; this replaces only the approval message text
+-- emitted by the existing admin review function.
+
+begin;
+
+create or replace function public.admin_review_provider_role_qualification(
+  p_claim_id uuid,
+  p_action text,
+  p_reject_reason text default null,
+  p_expires_at timestamptz default null
+) returns boolean
+language plpgsql security definer
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_admin uuid := auth.uid();
+  v_claim record;
+  v_effective_expiry timestamptz := p_expires_at;
+begin
+  if not private.is_admin() then
+    raise exception 'Unauthorized: Admin access required.' using errcode = '42501';
+  end if;
+  if p_action not in ('approve', 'reject', 'expire') then
+    raise exception 'Action must be approve, reject, or expire.' using errcode = '22023';
+  end if;
+  select claim.*, pc.capability_slug, pc.user_id, rq.expires_after_days,
+         nc.name as capability_name
+  into v_claim
+  from public.provider_role_qualification_claims claim
+  join public.provider_capabilities pc on pc.id = claim.provider_capability_id
+  join public.need_capabilities nc on nc.slug = pc.capability_slug
+  join public.role_qualifications rq
+    on rq.role_slug = claim.role_slug and rq.slug = claim.qualification_slug
+  where claim.id = p_claim_id
+  for update of claim;
+  if not found then
+    raise exception 'Provider role qualification claim not found.' using errcode = 'P0212';
+  end if;
+  if p_action = 'approve' and v_claim.status <> 'pending_review' then
+    raise exception 'Only submitted qualification evidence can be approved.' using errcode = '22023';
+  end if;
+  if p_action = 'approve' and v_effective_expiry is null
+     and v_claim.expires_after_days is not null then
+    v_effective_expiry := now() + make_interval(days => v_claim.expires_after_days);
+  end if;
+  if p_action = 'approve' and v_effective_expiry is not null
+     and v_effective_expiry <= now() then
+    raise exception 'Evidence expiry must be in the future.' using errcode = '22023';
+  end if;
+  update public.provider_role_qualification_claims
+  set status = case when p_action = 'approve' then 'verified'
+                    when p_action = 'reject' then 'rejected' else 'expired' end,
+      reject_reason = case when p_action = 'reject' then coalesce(p_reject_reason, '') else null end,
+      expires_at = case when p_action = 'approve' then v_effective_expiry else expires_at end,
+      reviewed_by = v_admin, reviewed_at = now(), updated_at = now()
+  where id = p_claim_id;
+
+  if p_action = 'approve' then
+    insert into public.notifications(user_id, type, title, body, data)
+    values (
+      v_claim.user_id,
+      'system',
+      'Role qualification approved',
+      'Your proof was approved for this work/service. Use GOLD for this service, not as a professional title.',
+      jsonb_build_object(
+        'kind', 'provider_role_qualification_approved',
+        'capability_slug', v_claim.capability_slug,
+        'role_slug', v_claim.role_slug,
+        'qualification_slug', v_claim.qualification_slug,
+        'claim_id', p_claim_id
+      )
+    );
+  elsif p_action = 'reject' then
+    insert into public.notifications(user_id, type, title, body, data)
+    values (
+      v_claim.user_id,
+      'system',
+      'Role qualification rejected',
+      'Your qualification for ' || coalesce(nullif(btrim(v_claim.capability_name), ''), v_claim.capability_slug) || ' was rejected' ||
+        case when nullif(btrim(p_reject_reason), '') is not null
+          then ': ' || left(btrim(p_reject_reason), 180)
+          else '.' end,
+      jsonb_build_object(
+        'kind', 'provider_role_qualification_rejected',
+        'capability_slug', v_claim.capability_slug,
+        'role_slug', v_claim.role_slug,
+        'qualification_slug', v_claim.qualification_slug,
+        'claim_id', p_claim_id,
+        'reject_reason', p_reject_reason
+      )
+    );
+  end if;
+
+  insert into public.audit_logs
+    (user_id, event_type, entity_type, entity_id, action, new_values)
+  values
+    (v_admin, 'admin_action', 'provider_role_qualification_claim', p_claim_id,
+     'review_provider_role_qualification', jsonb_build_object(
+       'action', p_action, 'provider_capability_id', v_claim.provider_capability_id,
+       'capability_slug', v_claim.capability_slug, 'role_slug', v_claim.role_slug,
+       'qualification_slug', v_claim.qualification_slug,
+       'reject_reason', p_reject_reason, 'expires_at', v_effective_expiry));
+  return true;
+end;
+$$;
+revoke all on function public.admin_review_provider_role_qualification(uuid, text, text, timestamptz)
+  from public, anon;
+grant execute on function public.admin_review_provider_role_qualification(uuid, text, text, timestamptz)
+  to authenticated;
+
+commit;
+
+-- END MERGED FILE: patch_role_qualification_approval_gold_message.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_technology_tier_b.sql
+-- ============================================================================
+
+-- Move Technology & Digital to Tier B. Keep its existing role evidence
+-- policies, but require phone verification and approved identity KYC.
+-- Technology is no longer subject to Tier A company-document requirements.
+
+begin;
+
+update public.verification_requirements
+set identity_required = true,
+    phone_required = true,
+    is_active = true,
+    updated_at = now()
+where scope_type = 'category'
+  and scope_id = 'technology_digital';
+
+insert into public.verification_requirements
+  (scope_type, scope_id, identity_required, phone_required,
+   provider_verification_required, evidence_requirements, is_active)
+select 'category', 'technology_digital', true, true, false, '[]'::jsonb, true
+where not exists (
+  select 1 from public.verification_requirements
+  where scope_type = 'category'
+    and scope_id = 'technology_digital'
+);
+
+-- Capability rules outrank category rules, so upgrade existing technology
+-- capability overrides too.
+update public.verification_requirements r
+set identity_required = true,
+    phone_required = true,
+    is_active = true,
+    updated_at = now()
+where r.scope_type = 'capability'
+  and r.scope_id in (
+    select nc.slug
+    from public.need_capabilities nc
+    where nc.category_slug = 'technology_digital'
+  );
+
+-- Technology companies are Tier B and must not be caught by the Tier A-only
+-- business-registration and licence trigger.
+create or replace function private.trg_require_tier_a_company_documents()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_category_slug text;
+  v_provider_type text;
+begin
+  select nc.category_slug into v_category_slug
+  from public.need_capabilities nc
+  where nc.slug = new.capability_slug;
+
+  v_provider_type := new.identity_type;
+  if v_provider_type is null then
+    select pcp.provider_type into v_provider_type
+    from public.provider_category_profiles pcp
+    where pcp.user_id = new.user_id
+      and pcp.category_slug = v_category_slug;
+  end if;
+
+  if v_provider_type is distinct from 'company' then
+    return new;
+  end if;
+
+  if v_category_slug in (
+    'marketing_promotion',
+    'photo_video_music_talent',
+    'photo_video_talent',
+    'music_video',
+    'beauty_fashion_styling',
+    'beauty_fashion',
+    'events_production',
+    'events_celebrations',
+    'weddings_celebrations',
+    'domestic_household',
+    'traditional_cultural',
+    'education_training'
+  ) then
+    if not exists (
+      select 1
+      from public.provider_company_verification_submissions s
+      where s.user_id = new.user_id
+        and s.category_slug = v_category_slug
+        and s.document_type = 'business_registration'
+        and s.status in ('pending', 'approved')
+        and s.file_path is not null
+    ) or not exists (
+      select 1
+      from public.provider_company_verification_submissions s
+      where s.user_id = new.user_id
+        and s.category_slug = v_category_slug
+        and s.document_type = 'business_licence'
+        and s.status in ('pending', 'approved')
+        and s.file_path is not null
+    ) then
+      raise exception 'Tier A Company providers must submit a business registration certificate and business licence.'
+        using errcode = 'P0213';
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+commit;
+
+-- END MERGED FILE: patch_technology_tier_b.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_test_mode_verify_phones.sql
+-- ============================================================================
+
+-- Cloud test-mode helper: mark all existing profiles as phone-verified.
+-- FOR TESTING ONLY — do not run in production.
+-- Run this in the Supabase SQL editor.
+
+begin;
+
+update public.profiles
+set phone_verified_at = coalesce(phone_verified_at, now()),
+    updated_at = now()
+where phone_verified_at is null;
+
+commit;
+
+-- END MERGED FILE: patch_test_mode_verify_phones.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_tier_a_company_documents.sql
+-- ============================================================================
+
+-- Tier A is open after phone verification and choosing an Individual or
+-- Company identity. Company identities submit a business registration
+-- certificate and business licence; Individual identities use their profile
+-- picture. Tier A does not require identity KYC or service-specific proof.
+
+begin;
+
+update public.need_capabilities
+set verification_policy = 'optional_proof'
+where category_slug in (
+  'marketing_promotion',
+  'photo_video_music_talent',
+  'photo_video_talent',
+  'music_video',
+  'beauty_fashion_styling',
+  'beauty_fashion',
+  'events_production',
+  'events_celebrations',
+  'weddings_celebrations',
+  'domestic_household',
+  'traditional_cultural',
+  'education_training'
+)
+  and verification_policy = 'required_proof';
+
+update public.verification_requirements r
+set identity_required = false,
+    phone_required = true,
+    provider_verification_required = false,
+    updated_at = now()
+where r.scope_type = 'capability'
+  and r.scope_id in (
+    select nc.slug
+    from public.need_capabilities nc
+    where nc.category_slug in (
+      'marketing_promotion',
+      'photo_video_music_talent',
+      'photo_video_talent',
+      'music_video',
+      'beauty_fashion_styling',
+      'beauty_fashion',
+      'events_production',
+      'events_celebrations',
+      'weddings_celebrations',
+      'domestic_household',
+      'traditional_cultural',
+      'education_training'
+    )
+  );
+
+create or replace function private.trg_require_tier_a_company_documents()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_category_slug text;
+  v_provider_type text;
+begin
+  select nc.category_slug into v_category_slug
+  from public.need_capabilities nc
+  where nc.slug = new.capability_slug;
+
+  v_provider_type := new.identity_type;
+  if v_provider_type is null then
+    select pcp.provider_type into v_provider_type
+    from public.provider_category_profiles pcp
+    where pcp.user_id = new.user_id
+      and pcp.category_slug = v_category_slug;
+  end if;
+
+  if v_provider_type is distinct from 'company' then
+    return new;
+  end if;
+
+  if v_category_slug in (
+    'marketing_promotion',
+    'photo_video_music_talent',
+    'photo_video_talent',
+    'music_video',
+    'beauty_fashion_styling',
+    'beauty_fashion',
+    'events_production',
+    'events_celebrations',
+    'weddings_celebrations',
+    'domestic_household',
+    'traditional_cultural',
+    'education_training'
+  ) then
+    if not exists (
+      select 1
+      from public.provider_company_verification_submissions s
+      where s.user_id = new.user_id
+        and s.category_slug = v_category_slug
+        and s.document_type = 'business_registration'
+        and s.status in ('pending', 'approved')
+        and s.file_path is not null
+    ) or not exists (
+      select 1
+      from public.provider_company_verification_submissions s
+      where s.user_id = new.user_id
+        and s.category_slug = v_category_slug
+        and s.document_type = 'business_licence'
+        and s.status in ('pending', 'approved')
+        and s.file_path is not null
+    ) then
+      raise exception 'Tier A Company providers must submit a business registration certificate and business licence.'
+        using errcode = 'P0213';
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_require_tier_a_company_documents
+  on public.provider_capabilities;
+create trigger trg_require_tier_a_company_documents
+  before insert or update of identity_type, capability_slug
+  on public.provider_capabilities
+  for each row execute function private.trg_require_tier_a_company_documents();
+
+revoke all on function private.trg_require_tier_a_company_documents()
+  from public, anon, authenticated;
+
+commit;
+
+-- END MERGED FILE: patch_tier_a_company_documents.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_travel_work_profile_rules.sql
+-- ============================================================================
+
+-- Travel & International work profile catalog and conditional proof rules.
+-- This patch does not move or delete provider selections. Apply only after the
+-- separate legacy role migration report has been reviewed.
+
+begin;
+
+update public.capability_roles
+set name = 'Travel Agent',
+    kind_question = 'What do you handle?'
+where slug = 'travel_agent_consultant'
+  and category_slug = 'travel_international';
+
+update public.capability_roles
+set name = 'Tour Guide',
+    kind_question = 'What tours?'
+where slug = 'tour_guide'
+  and category_slug = 'travel_international';
+
+update public.capability_roles
+set name = 'Operations Manager',
+    kind_question = 'What do you manage?'
+where slug = 'operations_manager'
+  and category_slug = 'travel_international';
+
+insert into public.role_kinds (role_slug, slug, name, sort_order)
+values
+  ('travel_agent_consultant', 'flights', 'Flights', 10),
+  ('travel_agent_consultant', 'tours_packages', 'Tour packages', 20),
+  ('travel_agent_consultant', 'visas', 'Visas', 30),
+  ('travel_agent_consultant', 'airport_transfers', 'Airport transfers', 40),
+  ('travel_agent_consultant', 'hajj_umrah', 'Hajj & Umrah', 50),
+  ('travel_agent_consultant', 'relocation', 'Relocation', 60),
+  ('tour_guide', 'wildlife_safari', 'Wildlife', 10),
+  ('tour_guide', 'cultural', 'Cultural', 20),
+  ('tour_guide', 'city_tours', 'City', 30),
+  ('tour_guide', 'adventure', 'Adventure', 40),
+  ('tour_guide', 'drive_guests', 'I also drive guests', 50),
+  ('tour_guide', 'safari_vehicle', 'Safari vehicle', 60),
+  ('tour_guide', 'minibus', 'Minibus', 70),
+  ('tour_guide', 'car', 'Car', 80),
+  ('operations_manager', 'staff', 'Staff', 10),
+  ('operations_manager', 'fleet', 'Fleet', 20),
+  ('operations_manager', 'bookings', 'Bookings', 30),
+  ('operations_manager', 'suppliers', 'Suppliers', 40)
+on conflict (role_slug, slug) do update
+set name = excluded.name,
+    sort_order = excluded.sort_order;
+
+insert into public.role_qualifications
+  (role_slug, slug, name, is_evidence, is_required_proof, sort_order)
+values
+  ('tour_guide', 'tourism_board_guide_licence', 'Guide licence', true, true, 10),
+  ('tour_guide', 'valid_driving_licence_class', 'Driving licence', true, true, 20),
+  ('travel_agent_consultant', 'travel_agency_licence', 'Travel agency licence or travel employer letter', true, true, 10),
+  ('travel_agent_consultant', 'iata_certification', 'IATA or ticketing proof', true, true, 20),
+  ('travel_agent_consultant', 'hajj_operator_authorisation', 'Hajj/Umrah operator authorisation', true, true, 30),
+  ('travel_agent_consultant', 'external_recruitment_licence', 'External recruitment licence', true, true, 40),
+  ('operations_manager', 'operations_reference_letter', 'Reference confirming operations management experience', true, true, 10),
+  ('operations_manager', 'fleet_vehicle_proof', 'Vehicle insurance or logbook', true, true, 20)
+on conflict (role_slug, slug) do update
+set name = excluded.name,
+    is_evidence = excluded.is_evidence,
+    is_required_proof = excluded.is_required_proof,
+    sort_order = excluded.sort_order;
+
+create table if not exists public.travel_role_proof_requirements (
+  role_slug text not null references public.capability_roles(slug) on delete cascade,
+  qualification_slug text not null,
+  required_kind_slug text,
+  required_answer_key text,
+  required_answer_value text,
+  display_name text not null,
+  is_active boolean not null default true,
+  created_at timestamptz not null default now(),
+  primary key (role_slug, qualification_slug),
+  constraint travel_role_proof_requirement_qualification_fk
+    foreign key (role_slug, qualification_slug)
+    references public.role_qualifications(role_slug, slug) on delete cascade,
+  constraint travel_role_proof_requirement_role_check
+    check (role_slug in ('tour_guide', 'travel_agent_consultant', 'operations_manager'))
+);
+
+alter table public.travel_role_proof_requirements enable row level security;
+drop policy if exists "travel proof requirements public read"
+  on public.travel_role_proof_requirements;
+create policy "travel proof requirements public read"
+  on public.travel_role_proof_requirements for select using (true);
+drop policy if exists "travel proof requirements admin write"
+  on public.travel_role_proof_requirements;
+create policy "travel proof requirements admin write"
+  on public.travel_role_proof_requirements for all to authenticated
+  using (private.is_admin()) with check (private.is_admin());
+revoke all on public.travel_role_proof_requirements from anon, public;
+grant select, insert, update, delete on public.travel_role_proof_requirements
+  to authenticated;
+
+insert into public.travel_role_proof_requirements
+  (role_slug, qualification_slug, required_kind_slug, required_answer_key,
+   required_answer_value, display_name)
+values
+  ('tour_guide', 'tourism_board_guide_licence', null, null, null, 'Guide licence'),
+  ('tour_guide', 'valid_driving_licence_class', 'drive_guests', null, null, 'Driving licence'),
+  ('travel_agent_consultant', 'travel_agency_licence', null, null, null, 'Travel agency licence or travel employer letter'),
+  ('travel_agent_consultant', 'iata_certification', 'flights', null, null, 'IATA or ticketing proof'),
+  ('travel_agent_consultant', 'hajj_operator_authorisation', 'hajj_umrah', null, null, 'Hajj/Umrah operator authorisation'),
+  ('travel_agent_consultant', 'external_recruitment_licence', 'relocation', 'jobs_abroad', 'yes', 'External recruitment licence'),
+  ('operations_manager', 'operations_reference_letter', null, null, null, 'Reference confirming operations management experience'),
+  ('operations_manager', 'fleet_vehicle_proof', 'fleet', null, null, 'Vehicle insurance or logbook')
+on conflict (role_slug, qualification_slug) do update
+set required_kind_slug = excluded.required_kind_slug,
+    required_answer_key = excluded.required_answer_key,
+    required_answer_value = excluded.required_answer_value,
+    display_name = excluded.display_name,
+    is_active = true;
+
+create or replace function private.travel_required_proof_keys(
+  p_role_slug text,
+  p_kind_ids jsonb,
+  p_answers jsonb
+)
+returns text[]
+language sql
+stable
+security definer
+set search_path = public, private, pg_temp
+as $$
+  select coalesce(array_agg(r.qualification_slug order by r.qualification_slug), '{}'::text[])
+  from public.travel_role_proof_requirements r
+  where r.is_active
+    and r.role_slug = p_role_slug
+    and (r.required_kind_slug is null or exists (
+      select 1 from jsonb_array_elements_text(
+        case when jsonb_typeof(p_kind_ids) = 'array' then p_kind_ids else '[]'::jsonb end
+      ) k(value) where k.value = r.required_kind_slug
+    ))
+    and (r.required_answer_key is null or
+      p_answers->>r.required_answer_key = r.required_answer_value);
+$$;
+revoke all on function private.travel_required_proof_keys(text, jsonb, jsonb)
+  from public, anon, authenticated;
+
+create or replace function private.trg_validate_travel_role_verification()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, private, pg_temp
+as $$
+declare
+  v_category_slug text;
+  v_role_slug text;
+  v_profiles_enabled text;
+  v_required_keys text[];
+  v_verified_count integer;
+begin
+  select setting_value
+    into v_profiles_enabled
+  from public.system_settings
+  where setting_key = 'capability_profiles_enabled'
+    and country is null
+    and is_public = true
+  limit 1;
+
+  if lower(coalesce(v_profiles_enabled, 'false')) not in ('true', '1') then
+    return new;
+  end if;
+
+  select nc.category_slug
+    into v_category_slug
+  from public.need_capabilities nc
+  where nc.slug = new.capability_slug;
+
+  if v_category_slug <> 'travel_international' then
+    return new;
+  end if;
+
+  v_role_slug := nullif(btrim(new.metadata->>'role_id'), '');
+  if v_role_slug not in ('tour_guide', 'travel_agent_consultant', 'operations_manager') then
+    return new;
+  end if;
+
+  v_required_keys := private.travel_required_proof_keys(
+    v_role_slug,
+    new.metadata->'kind_ids',
+    new.metadata->'travel_answers'
+  );
+
+  select count(*)::integer
+    into v_verified_count
+  from public.provider_role_qualification_claims c
+  where c.provider_capability_id = new.id
+    and c.role_slug = v_role_slug
+    and c.qualification_slug = any(v_required_keys)
+    and c.is_claimed
+    and c.status = 'verified'
+    and (c.expires_at is null or c.expires_at > now());
+
+  if coalesce(array_length(v_required_keys, 1), 0) > 0
+     and v_verified_count <> array_length(v_required_keys, 1) then
+    new.verification_level := 'self_declared';
+    new.verified_by := null;
+    new.verified_at := null;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_travel_role_verification_requirements
+  on public.provider_capabilities;
+create trigger trg_travel_role_verification_requirements
+  before insert or update of metadata, verification_level, verified_by, verified_at
+  on public.provider_capabilities
+  for each row
+  execute function private.trg_validate_travel_role_verification();
+revoke all on function private.trg_validate_travel_role_verification()
+  from public, anon, authenticated;
+
+comment on table public.travel_role_proof_requirements is
+  'Conditional proof rules for Travel & International work profiles.';
+
+commit;
+
+-- Verification:
+-- select role_slug, qualification_slug, required_kind_slug,
+--        required_answer_key, required_answer_value
+-- from public.travel_role_proof_requirements order by role_slug, qualification_slug;
+-- Rollback: remove this table and the newly introduced role kind/qualification
+-- rows after confirming no provider claims reference those qualifications.
+
+-- END MERGED FILE: patch_travel_work_profile_rules.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_unify_loans_forex_under_needs.sql
+-- ============================================================================
+
+-- Unify Loans and Forex under Needs (Requests).
+-- Loans fall under "Loans and Financing" (need_categories.slug = 'financial_services').
+-- Forex falls under "Forex and Money Services" (need_categories.slug = 'forex_money_services').
+-- Idempotent: safe to re-run.
+
+BEGIN;
+
+DO $$
+BEGIN
+  IF to_regclass('public.needs_requests') IS NULL
+     OR to_regclass('public.need_categories') IS NULL
+     OR to_regclass('public.need_capabilities') IS NULL
+     OR to_regclass('public.loan_requests') IS NULL
+     OR to_regclass('public.forex_requests') IS NULL
+     OR to_regclass('public.countries') IS NULL
+     OR to_regclass('public.profiles') IS NULL THEN
+    RAISE EXCEPTION 'Apply core schema (profiles, countries, loan_requests, forex_requests, needs_requests, need_categories, need_capabilities) first.';
+  END IF;
+END;
+$$;
+
+-- 1. Ensure canonical Need categories exist for Loans and Forex
+INSERT INTO public.need_categories (
+  slug, name, icon, description, sort_order, is_active, provider_verification_required
+)
+VALUES
+  (
+    'financial_services',
+    'Loans and Financing',
+    '💰',
+    'Personal, business, asset, agricultural, property, education, and lifestyle loans and financing.',
+    1,
+    TRUE,
+    TRUE
+  ),
+  (
+    'forex_money_services',
+    'Forex and Money Services',
+    '💱',
+    'Peer-to-peer currency exchange, forex services, and money transfer.',
+    2,
+    TRUE,
+    FALSE
+  )
+ON CONFLICT (slug) DO UPDATE SET
+  name = EXCLUDED.name,
+  icon = EXCLUDED.icon,
+  description = EXCLUDED.description,
+  is_active = TRUE;
+
+-- Ensure Tier C verification is preserved if patch_category_market_control.sql is applied
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'need_categories'
+      AND column_name = 'verification_tier'
+  ) THEN
+    UPDATE public.need_categories
+    SET verification_tier = 'C'
+    WHERE slug IN ('financial_services', 'forex_money_services');
+  END IF;
+END;
+$$;
+
+-- 2. Remove legacy guard that blocked financial categories from Needs
+DROP TRIGGER IF EXISTS trg_reject_financial_needs_category ON public.needs_requests;
+DROP FUNCTION IF EXISTS public.reject_financial_needs_category();
+
+-- 3. Extend needs_requests to act as the unified parent table for General, Loan, and Forex requests
+ALTER TABLE public.needs_requests
+  ADD COLUMN IF NOT EXISTS request_type TEXT NOT NULL DEFAULT 'general',
+  ADD COLUMN IF NOT EXISTS requester_id UUID REFERENCES public.profiles(id) ON DELETE RESTRICT,
+  ADD COLUMN IF NOT EXISTS admin_review_status TEXT NOT NULL DEFAULT 'clear',
+  ADD COLUMN IF NOT EXISTS admin_review_note TEXT,
+  ADD COLUMN IF NOT EXISTS admin_reviewed_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS admin_reviewed_at TIMESTAMPTZ;
+
+ALTER TABLE public.needs_requests
+  DROP CONSTRAINT IF EXISTS chk_needs_requests_request_type,
+  ADD CONSTRAINT chk_needs_requests_request_type
+    CHECK (request_type IN ('general', 'loan', 'forex'));
+
+ALTER TABLE public.needs_requests
+  DROP CONSTRAINT IF EXISTS chk_needs_requests_admin_review_status,
+  ADD CONSTRAINT chk_needs_requests_admin_review_status
+    CHECK (admin_review_status IN ('clear', 'review'));
+
+ALTER TABLE public.needs_requests
+  DROP CONSTRAINT IF EXISTS chk_needs_requests_status,
+  ADD CONSTRAINT chk_needs_requests_status
+    CHECK (status IN ('active', 'matched', 'completed', 'contracted', 'expired', 'cancelled'));
+
+CREATE INDEX IF NOT EXISTS idx_needs_requests_request_type_listed
+  ON public.needs_requests (request_type, listed_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_needs_requests_category_status
+  ON public.needs_requests (category_slug, status);
+
+CREATE INDEX IF NOT EXISTS idx_needs_requests_admin_review
+  ON public.needs_requests (admin_review_status, listed_at DESC);
+
+-- 3. Link loan_requests and forex_requests to needs_requests
+ALTER TABLE public.loan_requests
+  ADD COLUMN IF NOT EXISTS need_id UUID REFERENCES public.needs_requests(request_id) ON DELETE CASCADE;
+
+ALTER TABLE public.forex_requests
+  ADD COLUMN IF NOT EXISTS need_id UUID REFERENCES public.needs_requests(request_id) ON DELETE CASCADE;
+
+CREATE INDEX IF NOT EXISTS idx_loan_requests_need_id ON public.loan_requests (need_id);
+CREATE INDEX IF NOT EXISTS idx_forex_requests_need_id ON public.forex_requests (need_id);
+
+-- 4. Helper to map loan_category / loan_purpose to a financial_services capability_slug
+CREATE SCHEMA IF NOT EXISTS private;
+
+CREATE OR REPLACE FUNCTION private.map_loan_capability_slug(
+  p_loan_category TEXT,
+  p_loan_purpose TEXT
+)
+RETURNS TEXT
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_candidate TEXT;
+BEGIN
+  v_candidate := CASE LOWER(COALESCE(p_loan_purpose, ''))
+    WHEN 'salary_advance' THEN 'salary_loan_services'
+    WHEN 'medical_expenses' THEN 'medical_financing'
+    WHEN 'business_startup' THEN 'business_startup_financing'
+    WHEN 'business_expansion' THEN 'business_expansion_financing'
+    WHEN 'working_capital' THEN 'working_capital_financing'
+    WHEN 'boda_boda' THEN 'boda_boda_financing'
+    WHEN 'car' THEN 'car_financing'
+    WHEN 'tuk_tuk' THEN 'tuk_tuk_financing'
+    WHEN 'motorcycle' THEN 'motorcycle_financing'
+    WHEN 'smartphone' THEN 'smartphone_financing'
+    WHEN 'laptop' THEN 'laptop_financing'
+    WHEN 'heavy_machinery' THEN 'heavy_machinery_financing'
+    WHEN 'agricultural_equipment' THEN 'farm_equipment_financing'
+    WHEN 'crop_production' THEN 'crop_financing'
+    WHEN 'livestock' THEN 'livestock_financing'
+    WHEN 'land_purchase' THEN 'land_financing'
+    WHEN 'mortgage_financing' THEN 'mortgage_financing'
+    WHEN 'property_development' THEN 'property_development_financing'
+    WHEN 'school_fees' THEN 'school_fees_financing'
+    WHEN 'university_tuition' THEN 'university_financing'
+    WHEN 'wedding_expenses' THEN 'wedding_financing'
+    WHEN 'travel_holiday' THEN 'travel_financing'
+    ELSE NULL
+  END;
+
+  IF v_candidate IS NULL THEN
+    v_candidate := CASE LOWER(COALESCE(p_loan_category, ''))
+      WHEN 'business' THEN 'working_capital_financing'
+      WHEN 'asset_financing' THEN 'equipment_financing'
+      WHEN 'agricultural' THEN 'agricultural_loan_services'
+      WHEN 'property' THEN 'mortgage_financing'
+      WHEN 'education' THEN 'education_loan_services'
+      WHEN 'lifestyle' THEN 'other_lifestyle_financing'
+      ELSE 'personal_loan_services'
+    END;
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM public.need_capabilities WHERE slug = v_candidate) THEN
+    RETURN v_candidate;
+  END IF;
+
+  RETURN NULL;
+END;
+$$;
+
+-- 5. Sync triggers: loan_requests <-> needs_requests and forex_requests <-> needs_requests
+CREATE OR REPLACE FUNCTION private.trg_fn_sync_loan_request_to_need()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, private, pg_temp
+AS $$
+DECLARE
+  v_currency TEXT;
+  v_status TEXT;
+  v_cap_slug TEXT;
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    DELETE FROM public.needs_requests WHERE request_id = OLD.id;
+    RETURN OLD;
+  END IF;
+
+  -- Skip if triggered from needs_requests moderation sync
+  IF pg_trigger_depth() > 1 AND TG_OP = 'UPDATE' THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT c.currency_code INTO v_currency
+  FROM public.countries c
+  WHERE c.code = NEW.country;
+  v_currency := COALESCE(v_currency, 'UGX');
+
+  v_status := CASE
+    WHEN NEW.status::text = 'contracted' THEN 'matched'
+    ELSE NEW.status::text
+  END;
+
+  v_cap_slug := private.map_loan_capability_slug(NEW.loan_category, NEW.loan_purpose);
+
+  INSERT INTO public.needs_requests (
+    request_id,
+    request_type,
+    requester_id,
+    title,
+    specification,
+    category,
+    category_slug,
+    capability_slug,
+    budget,
+    currency,
+    location,
+    country,
+    urgency,
+    status,
+    number_of_offers,
+    listed_at,
+    expires_at,
+    terms_locked_at,
+    contracted_at,
+    cancelled_at,
+    views_count,
+    admin_review_status,
+    admin_review_note,
+    admin_reviewed_by,
+    admin_reviewed_at,
+    details,
+    created_at
+  )
+  VALUES (
+    NEW.id,
+    'loan',
+    NEW.borrower_id,
+    NEW.title,
+    COALESCE(NULLIF(NEW.description, ''), NEW.purpose),
+    'Loans and Financing',
+    'financial_services',
+    v_cap_slug,
+    NEW.requested_amount,
+    v_currency,
+    NEW.district,
+    NEW.country,
+    NEW.repayment_timeline,
+    v_status,
+    NEW.number_of_offers,
+    NEW.listed_at,
+    NEW.expires_at,
+    NEW.terms_locked_at,
+    NEW.contracted_at,
+    NEW.cancelled_at,
+    NEW.views_count,
+    COALESCE(NEW.admin_review_status, 'clear'),
+    NEW.admin_review_note,
+    NEW.admin_reviewed_by,
+    NEW.admin_reviewed_at,
+    jsonb_build_object(
+      'source_table', 'loan_requests',
+      'loan_category', NEW.loan_category,
+      'loan_purpose', NEW.loan_purpose,
+      'purpose', NEW.purpose,
+      'requested_amount', NEW.requested_amount,
+      'duration_months', NEW.duration_months,
+      'preferred_repayment_plan', NEW.preferred_repayment_plan,
+      'repayment_amount_per_period', NEW.repayment_amount_per_period,
+      'repayment_timeline', NEW.repayment_timeline,
+      'has_collateral', NEW.has_collateral,
+      'collateral_details', NEW.collateral_details,
+      'collateral_estimated_value', NEW.collateral_estimated_value,
+      'collateral_location', NEW.collateral_location,
+      'suggested_interest_rate_pct', NEW.suggested_interest_rate_pct,
+      'suggested_late_fee_pct', NEW.suggested_late_fee_pct,
+      'suggested_repayment_frequency', NEW.suggested_repayment_frequency,
+      'suggested_installment_amount', NEW.suggested_installment_amount
+    ),
+    NEW.created_at
+  )
+  ON CONFLICT (request_id) DO UPDATE SET
+    request_type = 'loan',
+    requester_id = EXCLUDED.requester_id,
+    title = EXCLUDED.title,
+    specification = EXCLUDED.specification,
+    category = EXCLUDED.category,
+    category_slug = EXCLUDED.category_slug,
+    capability_slug = EXCLUDED.capability_slug,
+    budget = EXCLUDED.budget,
+    currency = EXCLUDED.currency,
+    location = EXCLUDED.location,
+    country = EXCLUDED.country,
+    urgency = EXCLUDED.urgency,
+    status = EXCLUDED.status,
+    number_of_offers = EXCLUDED.number_of_offers,
+    listed_at = EXCLUDED.listed_at,
+    expires_at = EXCLUDED.expires_at,
+    terms_locked_at = EXCLUDED.terms_locked_at,
+    contracted_at = EXCLUDED.contracted_at,
+    cancelled_at = EXCLUDED.cancelled_at,
+    views_count = EXCLUDED.views_count,
+    admin_review_status = EXCLUDED.admin_review_status,
+    admin_review_note = EXCLUDED.admin_review_note,
+    admin_reviewed_by = EXCLUDED.admin_reviewed_by,
+    admin_reviewed_at = EXCLUDED.admin_reviewed_at,
+    details = EXCLUDED.details;
+
+  NEW.need_id := NEW.id;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_sync_loan_request_to_need ON public.loan_requests;
+CREATE TRIGGER trg_sync_loan_request_to_need
+  BEFORE INSERT OR UPDATE ON public.loan_requests
+  FOR EACH ROW
+  EXECUTE FUNCTION private.trg_fn_sync_loan_request_to_need();
+
+DROP TRIGGER IF EXISTS trg_delete_loan_request_need ON public.loan_requests;
+CREATE TRIGGER trg_delete_loan_request_need
+  AFTER DELETE ON public.loan_requests
+  FOR EACH ROW
+  EXECUTE FUNCTION private.trg_fn_sync_loan_request_to_need();
+
+CREATE OR REPLACE FUNCTION private.trg_fn_sync_forex_request_to_need()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, private, pg_temp
+AS $$
+DECLARE
+  v_status TEXT;
+  v_cap_slug TEXT;
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    DELETE FROM public.needs_requests WHERE request_id = OLD.id;
+    RETURN OLD;
+  END IF;
+
+  IF pg_trigger_depth() > 1 AND TG_OP = 'UPDATE' THEN
+    RETURN NEW;
+  END IF;
+
+  v_status := CASE
+    WHEN NEW.status::text = 'contracted' THEN 'matched'
+    ELSE NEW.status::text
+  END;
+
+  SELECT slug INTO v_cap_slug
+  FROM public.need_capabilities
+  WHERE slug = 'forex_currency_exchange'
+  LIMIT 1;
+
+  INSERT INTO public.needs_requests (
+    request_id,
+    request_type,
+    requester_id,
+    title,
+    specification,
+    category,
+    category_slug,
+    capability_slug,
+    budget,
+    currency,
+    location,
+    country,
+    urgency,
+    status,
+    number_of_offers,
+    listed_at,
+    expires_at,
+    terms_locked_at,
+    contracted_at,
+    cancelled_at,
+    views_count,
+    admin_review_status,
+    admin_review_note,
+    admin_reviewed_by,
+    admin_reviewed_at,
+    details,
+    created_at
+  )
+  VALUES (
+    NEW.id,
+    'forex',
+    NEW.requester_id,
+    NEW.currency_held || ' → ' || NEW.currency_needed,
+    'Exchange ' || NEW.amount::text || ' ' || NEW.currency_held || ' to ' || NEW.currency_needed || ' via ' || NEW.settlement_preference,
+    'Forex and Money Services',
+    'forex_money_services',
+    v_cap_slug,
+    NEW.amount,
+    NEW.currency_held,
+    NEW.country,
+    NEW.country,
+    CASE WHEN NEW.is_urgent THEN 'Urgent' ELSE 'Flexible' END,
+    v_status,
+    NEW.number_of_offers,
+    NEW.listed_at,
+    NEW.expires_at,
+    NEW.terms_locked_at,
+    NEW.contracted_at,
+    NEW.cancelled_at,
+    NEW.views_count,
+    COALESCE(NEW.admin_review_status, 'clear'),
+    NEW.admin_review_note,
+    NEW.admin_reviewed_by,
+    NEW.admin_reviewed_at,
+    jsonb_build_object(
+      'source_table', 'forex_requests',
+      'currency_held', NEW.currency_held,
+      'currency_needed', NEW.currency_needed,
+      'amount', NEW.amount,
+      'preferred_rate', NEW.preferred_rate,
+      'settlement_preference', NEW.settlement_preference,
+      'is_urgent', NEW.is_urgent
+    ),
+    NEW.created_at
+  )
+  ON CONFLICT (request_id) DO UPDATE SET
+    request_type = 'forex',
+    requester_id = EXCLUDED.requester_id,
+    title = EXCLUDED.title,
+    specification = EXCLUDED.specification,
+    category = EXCLUDED.category,
+    category_slug = EXCLUDED.category_slug,
+    capability_slug = EXCLUDED.capability_slug,
+    budget = EXCLUDED.budget,
+    currency = EXCLUDED.currency,
+    location = EXCLUDED.location,
+    country = EXCLUDED.country,
+    urgency = EXCLUDED.urgency,
+    status = EXCLUDED.status,
+    number_of_offers = EXCLUDED.number_of_offers,
+    listed_at = EXCLUDED.listed_at,
+    expires_at = EXCLUDED.expires_at,
+    terms_locked_at = EXCLUDED.terms_locked_at,
+    contracted_at = EXCLUDED.contracted_at,
+    cancelled_at = EXCLUDED.cancelled_at,
+    views_count = EXCLUDED.views_count,
+    admin_review_status = EXCLUDED.admin_review_status,
+    admin_review_note = EXCLUDED.admin_review_note,
+    admin_reviewed_by = EXCLUDED.admin_reviewed_by,
+    admin_reviewed_at = EXCLUDED.admin_reviewed_at,
+    details = EXCLUDED.details;
+
+  NEW.need_id := NEW.id;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_sync_forex_request_to_need ON public.forex_requests;
+CREATE TRIGGER trg_sync_forex_request_to_need
+  BEFORE INSERT OR UPDATE ON public.forex_requests
+  FOR EACH ROW
+  EXECUTE FUNCTION private.trg_fn_sync_forex_request_to_need();
+
+DROP TRIGGER IF EXISTS trg_delete_forex_request_need ON public.forex_requests;
+CREATE TRIGGER trg_delete_forex_request_need
+  AFTER DELETE ON public.forex_requests
+  FOR EACH ROW
+  EXECUTE FUNCTION private.trg_fn_sync_forex_request_to_need();
+
+-- Reverse moderation sync: updating status or review fields on needs_requests
+-- propagates to loan_requests / forex_requests
+CREATE OR REPLACE FUNCTION private.trg_fn_sync_need_moderation_to_child()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, private, pg_temp
+AS $$
+DECLARE
+  v_child_status public.loan_status_enum;
+BEGIN
+  IF pg_trigger_depth() > 1 THEN
+    RETURN NEW;
+  END IF;
+
+  IF NEW.request_type NOT IN ('loan', 'forex') THEN
+    RETURN NEW;
+  END IF;
+
+  v_child_status := CASE
+    WHEN NEW.status IN ('matched', 'completed', 'contracted') THEN 'contracted'::public.loan_status_enum
+    WHEN NEW.status = 'cancelled' THEN 'cancelled'::public.loan_status_enum
+    WHEN NEW.status = 'expired' THEN 'expired'::public.loan_status_enum
+    ELSE 'active'::public.loan_status_enum
+  END;
+
+  IF NEW.request_type = 'loan' THEN
+    UPDATE public.loan_requests
+    SET
+      status = v_child_status,
+      cancelled_at = NEW.cancelled_at,
+      expires_at = NEW.expires_at,
+      admin_review_status = NEW.admin_review_status,
+      admin_review_note = NEW.admin_review_note,
+      admin_reviewed_by = NEW.admin_reviewed_by,
+      admin_reviewed_at = NEW.admin_reviewed_at
+    WHERE id = NEW.request_id;
+  ELSIF NEW.request_type = 'forex' THEN
+    UPDATE public.forex_requests
+    SET
+      status = v_child_status,
+      cancelled_at = NEW.cancelled_at,
+      expires_at = NEW.expires_at,
+      admin_review_status = NEW.admin_review_status,
+      admin_review_note = NEW.admin_review_note,
+      admin_reviewed_by = NEW.admin_reviewed_by,
+      admin_reviewed_at = NEW.admin_reviewed_at
+    WHERE id = NEW.request_id;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_sync_need_moderation_to_child ON public.needs_requests;
+CREATE TRIGGER trg_sync_need_moderation_to_child
+  AFTER UPDATE OF status, cancelled_at, expires_at, admin_review_status, admin_review_note, admin_reviewed_by, admin_reviewed_at
+  ON public.needs_requests
+  FOR EACH ROW
+  EXECUTE FUNCTION private.trg_fn_sync_need_moderation_to_child();
+
+-- 6. Prevent double-counting active requests in trg_fn_max_concurrent_requests,
+--    support Loans/Forex categories in trg_fn_set_listing_expiry,
+--    and avoid false positives in trg_guard_listing_acceptance_expiry_v1
+CREATE OR REPLACE FUNCTION private.trg_guard_listing_acceptance_expiry_v1()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, private
+AS $function$
+BEGIN
+  IF NEW.status::text IS NOT DISTINCT FROM OLD.status::text THEN
+    RETURN NEW;
+  END IF;
+
+  IF TG_TABLE_NAME = 'needs_requests' AND pg_trigger_depth() > 1 THEN
+    RETURN NEW;
+  END IF;
+
+  IF NEW.status::text IN ('contracted', 'matched')
+     AND (OLD.status::text <> 'active'
+          OR NEW.expires_at IS NULL
+          OR NEW.expires_at <= clock_timestamp()) THEN
+    RAISE EXCEPTION 'NIPANZE_LISTING_NOT_ACTIVE_OR_EXPIRED: An inactive or expired listing cannot accept an offer.'
+      USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.trg_fn_set_listing_expiry()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public
+AS $function$
+DECLARE
+  v_setting_key text;
+  v_days integer;
+  v_december_deadline constant timestamptz :=
+    TIMESTAMPTZ '2027-01-01 00:00:00 Africa/Kampala';
+BEGIN
+  CASE TG_TABLE_NAME
+    WHEN 'loan_requests' THEN
+      v_setting_key := 'listing_duration_days';
+    WHEN 'forex_requests' THEN
+      v_setting_key := 'forex_listing_duration_days';
+    WHEN 'needs_requests' THEN
+      -- Preserve expiry already computed by loan_requests / forex_requests triggers
+      IF COALESCE(NEW.request_type, 'general') IN ('loan', 'forex')
+         AND NEW.expires_at IS NOT NULL THEN
+        RETURN NEW;
+      END IF;
+
+      v_setting_key := CASE NEW.category_slug
+        WHEN 'financial_services' THEN 'listing_duration_days'
+        WHEN 'forex_money_services' THEN 'forex_listing_duration_days'
+        WHEN 'machinery_equipment' THEN 'needs_default_duration_machinery_equipment_days'
+        WHEN 'business_professional_services' THEN 'needs_default_duration_business_professional_services_days'
+        WHEN 'transport_logistics' THEN 'needs_default_duration_transport_logistics_days'
+        WHEN 'procurement_sourcing' THEN 'needs_default_duration_procurement_sourcing_days'
+        WHEN 'travel_international' THEN 'needs_default_duration_travel_international_days'
+        ELSE 'needs_default_duration_' || COALESCE(NEW.category_slug, 'procurement_sourcing') || '_days'
+      END;
+    ELSE
+      RAISE EXCEPTION 'Unsupported listing table for expiry: %', TG_TABLE_NAME;
+  END CASE;
+
+  SELECT setting_value::integer INTO v_days
+  FROM public.system_settings
+  WHERE setting_key = v_setting_key
+    AND (country = NEW.country OR country IS NULL)
+  ORDER BY country NULLS LAST
+  LIMIT 1;
+
+  IF v_days IS NULL OR v_days <= 0 THEN
+    SELECT setting_value::integer INTO v_days
+    FROM public.system_settings
+    WHERE setting_key IN ('needs_default_duration_procurement_sourcing_days', 'listing_duration_days')
+      AND (country = NEW.country OR country IS NULL)
+    ORDER BY country NULLS LAST
+    LIMIT 1;
+  END IF;
+
+  v_days := COALESCE(NULLIF(v_days, 0), 30);
+
+  NEW.expires_at := CASE
+    WHEN transaction_timestamp() < v_december_deadline THEN v_december_deadline
+    ELSE NEW.listed_at + make_interval(days => v_days)
+  END;
+  RETURN NEW;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.trg_fn_max_concurrent_requests()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+DECLARE
+  v_user_id UUID;
+  v_country TEXT;
+  v_plan public.subscription_plan_enum;
+  v_limit INTEGER;
+  v_active INTEGER;
+BEGIN
+  IF TG_TABLE_NAME = 'loan_requests' THEN
+    v_user_id := NEW.borrower_id;
+  ELSIF TG_TABLE_NAME = 'needs_requests' THEN
+    -- Loan and Forex rows are synced from their detail tables; skip to avoid double-counting.
+    IF COALESCE(NEW.request_type, 'general') IN ('loan', 'forex') THEN
+      RETURN NEW;
+    END IF;
+    v_user_id := NEW.requester_id;
+  ELSE
+    RAISE EXCEPTION 'Unsupported request table: %', TG_TABLE_NAME;
+  END IF;
+  v_country := NEW.country;
+
+  PERFORM pg_advisory_xact_lock(hashtextextended(v_user_id::text, 0));
+
+  SELECT COALESCE(s.plan, 'free'::public.subscription_plan_enum)
+    INTO v_plan
+  FROM public.profiles p
+  LEFT JOIN public.subscriptions s
+    ON s.user_id = p.id
+   AND s.status = 'active'
+   AND (s.expires_at IS NULL OR s.expires_at > now())
+  WHERE p.id = v_user_id
+  ORDER BY s.created_at DESC NULLS LAST
+  LIMIT 1;
+  v_plan := COALESCE(v_plan, 'free'::public.subscription_plan_enum);
+
+  SELECT setting_value::integer INTO v_limit
+  FROM public.system_settings
+  WHERE setting_key = 'max_active_requests_' || v_plan::text
+    AND (country = v_country OR country IS NULL)
+  ORDER BY country NULLS LAST
+  LIMIT 1;
+  v_limit := COALESCE(v_limit, CASE v_plan
+    WHEN 'free' THEN 3 WHEN 'lender' THEN 8 WHEN 'pro' THEN 20 END);
+
+  SELECT
+    (SELECT count(*) FROM public.loan_requests lr
+      WHERE lr.borrower_id = v_user_id AND lr.status::text = 'active') +
+    (SELECT count(*) FROM public.needs_requests nr
+      WHERE nr.requester_id = v_user_id
+        AND nr.status::text = 'active'
+        AND COALESCE(nr.request_type, 'general') = 'general')
+    INTO v_active;
+
+  IF TG_OP = 'UPDATE' AND OLD.status::text = 'active'
+     AND NEW.status::text = 'active' THEN
+    RETURN NEW;
+  END IF;
+
+  IF NEW.status::text = 'active' AND v_active >= v_limit THEN
+    RAISE EXCEPTION 'NIPANZE_MAX_REQUESTS: You have % of % active requests.', v_active, v_limit
+      USING ERRCODE = 'P0002';
+  END IF;
+  RETURN NEW;
+END;
+$function$;
+
+-- 7. Backfill all existing loan_requests and forex_requests into needs_requests
+ALTER TABLE public.needs_requests DISABLE TRIGGER USER;
+
+INSERT INTO public.needs_requests (
+  request_id,
+  request_type,
+  requester_id,
+  title,
+  specification,
+  category,
+  category_slug,
+  capability_slug,
+  budget,
+  currency,
+  location,
+  country,
+  urgency,
+  status,
+  number_of_offers,
+  listed_at,
+  expires_at,
+  terms_locked_at,
+  contracted_at,
+  cancelled_at,
+  views_count,
+  admin_review_status,
+  admin_review_note,
+  admin_reviewed_by,
+  admin_reviewed_at,
+  details,
+  created_at
+)
+SELECT
+  lr.id,
+  'loan',
+  lr.borrower_id,
+  lr.title,
+  COALESCE(NULLIF(lr.description, ''), lr.purpose),
+  'Loans and Financing',
+  'financial_services',
+  private.map_loan_capability_slug(lr.loan_category, lr.loan_purpose),
+  lr.requested_amount,
+  COALESCE(c.currency_code, 'UGX'),
+  lr.district,
+  lr.country,
+  lr.repayment_timeline,
+  CASE WHEN lr.status::text = 'contracted' THEN 'matched' ELSE lr.status::text END,
+  lr.number_of_offers,
+  lr.listed_at,
+  lr.expires_at,
+  lr.terms_locked_at,
+  lr.contracted_at,
+  lr.cancelled_at,
+  lr.views_count,
+  COALESCE(lr.admin_review_status, 'clear'),
+  lr.admin_review_note,
+  lr.admin_reviewed_by,
+  lr.admin_reviewed_at,
+  jsonb_build_object(
+    'source_table', 'loan_requests',
+    'loan_category', lr.loan_category,
+    'loan_purpose', lr.loan_purpose,
+    'purpose', lr.purpose,
+    'requested_amount', lr.requested_amount,
+    'duration_months', lr.duration_months,
+    'preferred_repayment_plan', lr.preferred_repayment_plan,
+    'repayment_amount_per_period', lr.repayment_amount_per_period,
+    'repayment_timeline', lr.repayment_timeline,
+    'has_collateral', lr.has_collateral,
+    'collateral_details', lr.collateral_details,
+    'collateral_estimated_value', lr.collateral_estimated_value,
+    'collateral_location', lr.collateral_location,
+    'suggested_interest_rate_pct', lr.suggested_interest_rate_pct,
+    'suggested_late_fee_pct', lr.suggested_late_fee_pct,
+    'suggested_repayment_frequency', lr.suggested_repayment_frequency,
+    'suggested_installment_amount', lr.suggested_installment_amount
+  ),
+  lr.created_at
+FROM public.loan_requests lr
+LEFT JOIN public.countries c ON c.code = lr.country
+ON CONFLICT (request_id) DO UPDATE SET
+  request_type = EXCLUDED.request_type,
+  requester_id = EXCLUDED.requester_id,
+  title = EXCLUDED.title,
+  specification = EXCLUDED.specification,
+  category = EXCLUDED.category,
+  category_slug = EXCLUDED.category_slug,
+  capability_slug = EXCLUDED.capability_slug,
+  budget = EXCLUDED.budget,
+  currency = EXCLUDED.currency,
+  location = EXCLUDED.location,
+  country = EXCLUDED.country,
+  urgency = EXCLUDED.urgency,
+  status = EXCLUDED.status,
+  number_of_offers = EXCLUDED.number_of_offers,
+  listed_at = EXCLUDED.listed_at,
+  expires_at = EXCLUDED.expires_at,
+  terms_locked_at = EXCLUDED.terms_locked_at,
+  contracted_at = EXCLUDED.contracted_at,
+  cancelled_at = EXCLUDED.cancelled_at,
+  views_count = EXCLUDED.views_count,
+  admin_review_status = EXCLUDED.admin_review_status,
+  admin_review_note = EXCLUDED.admin_review_note,
+  admin_reviewed_by = EXCLUDED.admin_reviewed_by,
+  admin_reviewed_at = EXCLUDED.admin_reviewed_at,
+  details = EXCLUDED.details;
+
+INSERT INTO public.needs_requests (
+  request_id,
+  request_type,
+  requester_id,
+  title,
+  specification,
+  category,
+  category_slug,
+  capability_slug,
+  budget,
+  currency,
+  location,
+  country,
+  urgency,
+  status,
+  number_of_offers,
+  listed_at,
+  expires_at,
+  terms_locked_at,
+  contracted_at,
+  cancelled_at,
+  views_count,
+  admin_review_status,
+  admin_review_note,
+  admin_reviewed_by,
+  admin_reviewed_at,
+  details,
+  created_at
+)
+SELECT
+  fr.id,
+  'forex',
+  fr.requester_id,
+  fr.currency_held || ' → ' || fr.currency_needed,
+  'Exchange ' || fr.amount::text || ' ' || fr.currency_held || ' to ' || fr.currency_needed || ' via ' || fr.settlement_preference,
+  'Forex and Money Services',
+  'forex_money_services',
+  (SELECT slug FROM public.need_capabilities WHERE slug = 'forex_currency_exchange' LIMIT 1),
+  fr.amount,
+  fr.currency_held,
+  fr.country,
+  fr.country,
+  CASE WHEN fr.is_urgent THEN 'Urgent' ELSE 'Flexible' END,
+  CASE WHEN fr.status::text = 'contracted' THEN 'matched' ELSE fr.status::text END,
+  fr.number_of_offers,
+  fr.listed_at,
+  fr.expires_at,
+  fr.terms_locked_at,
+  fr.contracted_at,
+  fr.cancelled_at,
+  fr.views_count,
+  COALESCE(fr.admin_review_status, 'clear'),
+  fr.admin_review_note,
+  fr.admin_reviewed_by,
+  fr.admin_reviewed_at,
+  jsonb_build_object(
+    'source_table', 'forex_requests',
+    'currency_held', fr.currency_held,
+    'currency_needed', fr.currency_needed,
+    'amount', fr.amount,
+    'preferred_rate', fr.preferred_rate,
+    'settlement_preference', fr.settlement_preference,
+    'is_urgent', fr.is_urgent
+  ),
+  fr.created_at
+FROM public.forex_requests fr
+ON CONFLICT (request_id) DO UPDATE SET
+  request_type = EXCLUDED.request_type,
+  requester_id = EXCLUDED.requester_id,
+  title = EXCLUDED.title,
+  specification = EXCLUDED.specification,
+  category = EXCLUDED.category,
+  category_slug = EXCLUDED.category_slug,
+  capability_slug = EXCLUDED.capability_slug,
+  budget = EXCLUDED.budget,
+  currency = EXCLUDED.currency,
+  location = EXCLUDED.location,
+  country = EXCLUDED.country,
+  urgency = EXCLUDED.urgency,
+  status = EXCLUDED.status,
+  number_of_offers = EXCLUDED.number_of_offers,
+  listed_at = EXCLUDED.listed_at,
+  expires_at = EXCLUDED.expires_at,
+  terms_locked_at = EXCLUDED.terms_locked_at,
+  contracted_at = EXCLUDED.contracted_at,
+  cancelled_at = EXCLUDED.cancelled_at,
+  views_count = EXCLUDED.views_count,
+  admin_review_status = EXCLUDED.admin_review_status,
+  admin_review_note = EXCLUDED.admin_review_note,
+  admin_reviewed_by = EXCLUDED.admin_reviewed_by,
+  admin_reviewed_at = EXCLUDED.admin_reviewed_at,
+  details = EXCLUDED.details;
+
+UPDATE public.loan_requests
+SET need_id = id
+WHERE need_id IS DISTINCT FROM id;
+
+UPDATE public.forex_requests
+SET need_id = id
+WHERE need_id IS DISTINCT FROM id;
+
+ALTER TABLE public.needs_requests ENABLE TRIGGER USER;
+
+-- 8. Refresh v_needs_listings preserving existing columns and adding request_type at the end
+CREATE OR REPLACE VIEW public.v_needs_listings AS
+SELECT
+  nr.request_id,
+  nr.title,
+  nr.specification,
+  nr.category_slug,
+  nc.name AS category,
+  nc.icon AS category_icon,
+  nr.capability_slug,
+  nr.details,
+  nr.budget,
+  nr.currency,
+  nr.location,
+  nr.country,
+  nr.urgency,
+  nr.status,
+  nr.number_of_offers,
+  CASE
+    WHEN nr.number_of_offers = 0 THEN 'no_offers'
+    WHEN nr.number_of_offers BETWEEN 1 AND 2 THEN 'low_coverage'
+    WHEN nr.number_of_offers BETWEEN 3 AND 5 THEN 'good_coverage'
+    ELSE 'high_coverage'
+  END AS offer_coverage_tier,
+  nr.expires_at,
+  CASE
+    WHEN nr.expires_at <= NOW() THEN 'Expired'
+    WHEN nr.expires_at - NOW() < INTERVAL '1 day' THEN
+      CONCAT(EXTRACT(HOUR FROM (nr.expires_at - NOW()))::INT, 'h left')
+    ELSE
+      CONCAT(EXTRACT(DAY FROM (nr.expires_at - NOW()))::INT, 'd left')
+  END AS time_remaining,
+  nr.listed_at,
+  nr.created_at,
+  COALESCE(k.status = 'approved', nr.trust_is_verified) AS trust_is_verified,
+  COALESCE(p.phone_verified_at IS NOT NULL, FALSE) AS trust_phone_verified,
+  ta.rating_avg AS trust_rating_avg,
+  ta.review_count AS trust_review_count,
+  ta.completed_deals_count AS trust_completed_deals_count,
+  COALESCE(ta.completed_deals_count > 1, FALSE) AS trust_is_repeat_participant,
+  nr.request_type
+FROM public.needs_requests nr
+LEFT JOIN public.need_categories nc ON nc.slug = nr.category_slug
+LEFT JOIN public.profiles p ON p.id = nr.requester_id
+LEFT JOIN public.kyc_verifications k ON k.user_id = nr.requester_id
+LEFT JOIN public.trust_aggregates ta ON ta.user_id = nr.requester_id
+WHERE nr.status = 'active'
+  AND (nr.expires_at IS NULL OR nr.expires_at > NOW())
+  AND (
+    nr.category_slug IS NULL
+    OR EXISTS (
+      SELECT 1
+      FROM public.need_categories category
+      WHERE category.slug = nr.category_slug
+        AND category.is_active
+        AND private.category_is_enabled_for_country(category.slug, nr.country)
+        AND private.category_plan_is_allowed(
+          category.slug,
+          private.user_subscription_plan(p.id)
+        )
+        AND (
+          private.is_admin()
+          OR private.category_plan_is_allowed(
+            category.slug,
+            private.user_subscription_plan(auth.uid())
+          )
+        )
+    )
+  )
+  AND (
+    auth.uid() IS NULL
+    OR (
+      nr.requester_id IS DISTINCT FROM auth.uid()
+      AND NOT EXISTS (
+        SELECT 1
+        FROM public.user_blocks block
+        WHERE (
+          (block.blocker_id = auth.uid() AND block.blocked_id = nr.requester_id)
+          OR (block.blocker_id = nr.requester_id AND block.blocked_id = auth.uid())
+        )
+        AND block.created_at <= nr.listed_at::TIMESTAMP
+      )
+    )
+  );
+
+GRANT SELECT ON public.v_needs_listings TO anon, authenticated;
+
+COMMIT;
+
+-- END MERGED FILE: patch_unify_loans_forex_under_needs.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: patch_universal_phone_and_category_tiers.sql
+-- ============================================================================
+
+-- Universal verification policy: every activity requires a verified phone.
+-- Tier A categories are open after phone verification. Tier B and Tier C
+-- categories require approved identity KYC as well. Capability-level
+-- credential checks remain separate and may add stricter requirements.
+
+begin;
+
+-- Phone verification applies to every configured verification rule, including
+-- activity and capability overrides.
+update public.verification_requirements
+set phone_required = true,
+    updated_at = now()
+where is_active = true
+  and phone_required = false;
+
+-- Keep the global fallback phone-gated and identity-gated. Tier A's explicit
+-- category rules below override the global identity requirement.
+update public.verification_requirements
+set phone_required = true,
+    updated_at = now()
+where scope_type = 'global'
+  and is_active = true;
+
+with tier_rules(scope_id, tier) as (values
+  ('marketing_promotion', 'A'),
+  ('photo_video_music_talent', 'A'),
+  ('photo_video_talent', 'A'),
+  ('music_video', 'A'),
+  ('beauty_fashion_styling', 'A'),
+  ('beauty_fashion', 'A'),
+  ('events_production', 'A'),
+  ('events_celebrations', 'A'),
+  ('weddings_celebrations', 'A'),
+  ('domestic_household', 'A'),
+  ('traditional_cultural', 'A'),
+  ('education_training', 'A'),
+  ('business_professional_services', 'B'),
+  ('technology_digital', 'B'),
+  ('construction_building', 'B'),
+  ('machinery_equipment', 'B'),
+  ('transport_logistics', 'B'),
+  ('agriculture_agribusiness', 'B'),
+  ('energy_utilities', 'B'),
+  ('procurement_sourcing', 'B'),
+  ('pets_animal_services', 'B'),
+  ('financial_services', 'C'),
+  ('investment_services', 'C'),
+  ('investment_opportunities', 'C'),
+  ('forex_money_services', 'C'),
+  ('savings_cooperatives', 'C'),
+  ('property_real_estate', 'C'),
+  ('health_medical', 'C'),
+  ('travel_international', 'C'),
+  ('business_investment', 'C')
+)
+update public.verification_requirements r
+set identity_required = (t.tier <> 'A'),
+    phone_required = true,
+    provider_verification_required = case
+      when t.tier = 'A' then false
+      else r.provider_verification_required
+    end,
+    is_active = true,
+    updated_at = now()
+from tier_rules t
+where r.scope_type = 'category'
+  and r.scope_id = t.scope_id;
+
+with tier_rules(scope_id, tier) as (values
+  ('marketing_promotion', 'A'),
+  ('photo_video_music_talent', 'A'),
+  ('photo_video_talent', 'A'),
+  ('music_video', 'A'),
+  ('beauty_fashion_styling', 'A'),
+  ('beauty_fashion', 'A'),
+  ('events_production', 'A'),
+  ('events_celebrations', 'A'),
+  ('weddings_celebrations', 'A'),
+  ('domestic_household', 'A'),
+  ('traditional_cultural', 'A'),
+  ('education_training', 'A'),
+  ('business_professional_services', 'B'),
+  ('technology_digital', 'B'),
+  ('construction_building', 'B'),
+  ('machinery_equipment', 'B'),
+  ('transport_logistics', 'B'),
+  ('agriculture_agribusiness', 'B'),
+  ('energy_utilities', 'B'),
+  ('procurement_sourcing', 'B'),
+  ('pets_animal_services', 'B'),
+  ('financial_services', 'C'),
+  ('investment_services', 'C'),
+  ('investment_opportunities', 'C'),
+  ('forex_money_services', 'C'),
+  ('savings_cooperatives', 'C'),
+  ('property_real_estate', 'C'),
+  ('health_medical', 'C'),
+  ('travel_international', 'C'),
+  ('business_investment', 'C')
+)
+insert into public.verification_requirements
+  (scope_type, scope_id, identity_required, phone_required,
+   provider_verification_required, evidence_requirements, is_active)
+select 'category', t.scope_id, (t.tier <> 'A'), true, false, '[]'::jsonb, true
+from tier_rules t
+where not exists (
+  select 1 from public.verification_requirements r
+  where r.scope_type = 'category'
+    and r.scope_id = t.scope_id
+);
+
+commit;
+
+-- END MERGED FILE: patch_universal_phone_and_category_tiers.sql
+
+
+-- ============================================================================
+-- BEGIN MERGED FILE: report_travel_driver_guide_migration.sql
+-- ============================================================================
+
+-- Read-only dry run for the later Driver-Guide to Tour Guide migration.
+-- Run after the catalog patch on a development/staging project. Do not run the
+-- migration UPDATE until the row-level report has been reviewed and approved.
+
+-- Summary counts, including legacy assignments that have no tour evidence.
+with legacy as (
+  select pc.id as provider_capability_id,
+         pc.user_id,
+         pc.verification_level,
+         coalesce(pc.metadata->'kind_ids', '[]'::jsonb) as kind_ids,
+         coalesce(pc.metadata->'qualification_ids', '[]'::jsonb) as qualification_ids
+  from public.provider_capabilities pc
+  where pc.capability_slug = 'work_driver_guide'
+     or pc.metadata->>'role_id' = 'driver_guide'
+), classified as (
+  select l.*,
+         exists (
+           select 1 from jsonb_array_elements_text(l.kind_ids) k(value)
+           where k.value in ('wildlife_safari', 'cultural', 'city_tours', 'adventure')
+         ) as has_explicit_tour_kind,
+         exists (
+           select 1 from jsonb_array_elements_text(l.kind_ids) k(value)
+           where k.value in ('safari_vehicle', 'minibus')
+         ) as has_vehicle_kind,
+         exists (
+           select 1 from jsonb_array_elements_text(l.kind_ids) k(value)
+           where k.value = 'airport_transfers'
+         ) as has_airport_transfers
+  from legacy l
+)
+select count(*) as legacy_driver_guide_assignments,
+       count(*) filter (where has_explicit_tour_kind) as with_explicit_tour_kind,
+       count(*) filter (where has_vehicle_kind and not has_explicit_tour_kind)
+         as vehicle_only_no_tour_evidence,
+       count(*) filter (where has_airport_transfers) as with_airport_transfers,
+       count(*) filter (where verification_level = 'provider_verified')
+         as provider_verified_assignments
+from classified;
+
+-- Other selections whose meaning changes in the new catalog. These must be
+-- reviewed and explicitly mapped before any migration UPDATE is written.
+with legacy as (
+  select pc.id as provider_capability_id,
+         pc.user_id,
+         pc.capability_slug,
+         coalesce(pc.metadata->>'role_id',
+                  replace(pc.capability_slug, 'work_', '')) as role_slug,
+         coalesce(pc.metadata->'kind_ids', '[]'::jsonb) as kind_ids
+  from public.provider_capabilities pc
+  where pc.capability_slug in (
+    'work_operations_manager',
+    'work_travel_agent_consultant',
+    'work_driver_guide'
+  )
+     or pc.metadata->>'role_id' in (
+       'operations_manager', 'travel_agent_consultant', 'driver_guide'
+     )
+), classified as (
+  select l.*,
+         array(
+           select k.value
+           from jsonb_array_elements_text(l.kind_ids) k(value)
+           where (l.role_slug = 'operations_manager'
+                  and k.value in ('tours', 'visa_documentation', 'travel_desk'))
+              or (l.role_slug = 'driver_guide'
+                  and k.value = 'airport_transfers')
+           order by k.value
+         ) as moved_kinds
+  from legacy l
+)
+select role_slug,
+       count(*) as provider_rows,
+       count(*) filter (where 'tours' = any(moved_kinds)) as ops_tours,
+       count(*) filter (where 'visa_documentation' = any(moved_kinds))
+         as ops_visa_documentation,
+       count(*) filter (where 'travel_desk' = any(moved_kinds)) as ops_travel_desk,
+       count(*) filter (where 'airport_transfers' = any(moved_kinds))
+         as driver_guide_airport_transfers
+from classified
+group by role_slug
+order by role_slug;
+
+-- Record-level review for every old kind that needs an explicit mapping.
+with legacy as (
+  select pc.id as provider_capability_id,
+         pc.user_id,
+         pc.capability_slug,
+         coalesce(pc.metadata->>'role_id',
+                  replace(pc.capability_slug, 'work_', '')) as role_slug,
+         coalesce(pc.metadata->'kind_ids', '[]'::jsonb) as kind_ids
+  from public.provider_capabilities pc
+  where pc.capability_slug in (
+    'work_operations_manager',
+    'work_travel_agent_consultant',
+    'work_driver_guide'
+  )
+     or pc.metadata->>'role_id' in (
+       'operations_manager', 'travel_agent_consultant', 'driver_guide'
+     )
+), classified as (
+  select l.*,
+         array(
+           select k.value
+           from jsonb_array_elements_text(l.kind_ids) k(value)
+           where (l.role_slug = 'operations_manager'
+                  and k.value in ('tours', 'visa_documentation', 'travel_desk'))
+              or (l.role_slug = 'driver_guide'
+                  and k.value = 'airport_transfers')
+           order by k.value
+         ) as moved_kinds
+  from legacy l
+)
+select provider_capability_id,
+       user_id,
+       role_slug,
+       moved_kinds,
+       kind_ids as all_existing_kind_choices
+from classified
+where cardinality(moved_kinds) > 0
+order by role_slug, provider_capability_id;
+
+-- Row-level review: no user profile/contact fields are selected. Qualification
+-- claim states and evidence counts are needed to preserve verification.
+with legacy as (
+  select pc.id as provider_capability_id,
+         pc.user_id,
+         pc.verification_level,
+         pc.verified_at,
+         coalesce(pc.metadata->'kind_ids', '[]'::jsonb) as kind_ids,
+         coalesce(pc.metadata->'qualification_ids', '[]'::jsonb) as qualification_ids
+  from public.provider_capabilities pc
+  where pc.capability_slug = 'work_driver_guide'
+     or pc.metadata->>'role_id' = 'driver_guide'
+)
+select l.provider_capability_id,
+       l.user_id,
+       l.verification_level,
+       l.verified_at,
+       l.kind_ids as existing_vehicle_choices,
+       l.qualification_ids as existing_qualification_choices,
+       coalesce(claims.claims, '[]'::jsonb) as qualification_claims
+from legacy l
+left join lateral (
+  select jsonb_agg(jsonb_build_object(
+    'qualification_slug', c.qualification_slug,
+    'status', c.status,
+    'has_evidence', c.evidence_object_path is not null,
+    'is_claimed', c.is_claimed
+  ) order by c.qualification_slug) as claims
+  from public.provider_role_qualification_claims c
+  where c.provider_capability_id = l.provider_capability_id
+    and c.role_slug = 'driver_guide'
+) claims on true
+order by l.provider_capability_id;
+
+-- The current Driver-Guide catalog stores vehicle kinds only; it has no field
+-- that proves whether the provider actually guides. Treat the vehicle-only
+-- count as a review bucket, not as permission to claim a guide profile.
+
+-- END MERGED FILE: report_travel_driver_guide_migration.sql
+
+-- ============================================================================
+-- BEGIN MERGED FILE: 20261218000000_provider_lifetime_unlock_fix.sql
+-- ============================================================================
+-- This fix is maintained in sql/20261218000000_provider_lifetime_unlock_fix.sql
+-- and may be applied directly after this consolidated patch. It makes
+-- activated_at the permanent lifetime-unlock marker and keeps reactivation free.
+-- ============================================================================
