@@ -12,25 +12,13 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { CountryToggles } from "@/components/country-toggles";
-import { SubscriptionPricingManager } from "@/components/subscription-pricing-manager";
 import { StatCard } from "@/components/stat-card";
-import { getParam, type DashboardSearchParams } from "@/lib/dashboard-filters";
-import { cn, formatAmount } from "@/lib/utils";
+import { formatAmount } from "@/lib/utils";
 import { Globe2, Layers, Users, UserCheck } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
-type MarketsTab = "status" | "pricing";
-
-export default async function CountriesPage({
-  searchParams,
-}: {
-  searchParams: Promise<DashboardSearchParams>;
-}) {
-  const params = await searchParams;
-  const rawTab = getParam(params, "tab");
-  const activeTab: MarketsTab = rawTab === "pricing" ? "pricing" : "status";
-
+export default async function CountriesPage() {
   const supabase = await createClient();
 
   const { data: countries, error: countriesError } = await supabase
@@ -42,148 +30,93 @@ export default async function CountriesPage({
 
   const activeCountries = (countries ?? []).filter((country) => country.is_active);
 
-  let prices: {
-    id: string;
-    country_code: string;
-    currency_code: string;
-    plan: "lender" | "pro";
-    price_amount: number;
-    price_minor_units: number;
-    updated_at: string;
-  }[] = [];
-
-  if (activeTab === "pricing") {
-    const { data: priceRows, error: pricesError } = await supabase
-      .from("subscription_prices")
-      .select("id, country_code, currency_code, plan, price_amount, price_minor_units, updated_at");
-    if (pricesError) throw new Error(`Could not load subscription pricing: ${pricesError.message}`);
-    prices = priceRows ?? [];
-  }
-
   let metricsByCountry = new Map<
     string,
     {
       code: string;
       users: number;
       activeUsers: number;
-      activeLoans: number;
-      activeForex: number;
+      activeRequests: number;
       revenue: number;
       successfulTransactions: number;
     }
   >();
   let revenueSummaryError: string | null = null;
 
-  if (activeTab === "status") {
-    const [marketMetrics, revenueSummary] = await Promise.all([
-      Promise.all(
-        (countries ?? []).map(async (country) => {
-          const [users, activeUsers, loans, forex] = await Promise.all([
-            supabase
-              .from("profiles")
-              .select("id", { count: "exact", head: true })
-              .eq("country", country.code),
-            supabase
-              .from("profiles")
-              .select("id", { count: "exact", head: true })
-              .eq("country", country.code)
-              .eq("account_status", "active"),
-            supabase
-              .from("loan_requests")
-              .select("id", { count: "exact", head: true })
-              .eq("country", country.code)
-              .eq("status", "active"),
-            (supabase as any)
-              .from("forex_requests")
-              .select("id", { count: "exact", head: true })
-              .eq("country", country.code)
-              .eq("status", "active"),
-          ]);
-          const error = users.error ?? activeUsers.error ?? loans.error ?? forex.error;
-          if (error) {
-            throw new Error(`Could not load activity for ${country.code}: ${error.message}`);
-          }
-          return {
-            code: country.code,
-            users: users.count ?? 0,
-            activeUsers: activeUsers.count ?? 0,
-            activeLoans: loans.count ?? 0,
-            activeForex: forex.count ?? 0,
-          };
-        })
-      ),
-      supabase.rpc("admin_market_revenue_summary"),
-    ]);
+  const [marketMetrics, revenueSummary] = await Promise.all([
+    Promise.all(
+      (countries ?? []).map(async (country) => {
+        const [users, activeUsers, activeRequests] = await Promise.all([
+          supabase
+            .from("profiles")
+            .select("id", { count: "exact", head: true })
+            .eq("country", country.code),
+          supabase
+            .from("profiles")
+            .select("id", { count: "exact", head: true })
+            .eq("country", country.code)
+            .eq("account_status", "active"),
+          supabase
+            .from("needs_requests")
+            .select("request_id", { count: "exact", head: true })
+            .eq("country", country.code)
+            .eq("status", "active"),
+        ]);
+        const error = users.error ?? activeUsers.error ?? activeRequests.error;
+        if (error) {
+          throw new Error(`Could not load activity for ${country.code}: ${error.message}`);
+        }
+        return {
+          code: country.code,
+          users: users.count ?? 0,
+          activeUsers: activeUsers.count ?? 0,
+          activeRequests: activeRequests.count ?? 0,
+        };
+      })
+    ),
+    supabase.rpc("admin_market_revenue_summary"),
+  ]);
 
-    revenueSummaryError = revenueSummary.error
-      ? `Could not load market revenue: ${revenueSummary.error.message}. Apply sql/20261224140000_admin_market_revenue_summary.sql in Supabase.`
-      : null;
-    const revenueByCountry = new Map<string, {
-      revenue: number;
-      successfulTransactions: number;
-    }>(
-      (revenueSummary.data ?? []).map((row: {
-        country_code: string;
-        revenue_minor_units: number | string;
-        successful_transaction_count: number;
-      }) => [
-        row.country_code,
-        {
-          revenue: Number(row.revenue_minor_units),
-          successfulTransactions: Number(row.successful_transaction_count),
-        },
-      ] as [string, { revenue: number; successfulTransactions: number }])
-    );
+  revenueSummaryError = revenueSummary.error
+    ? `Could not load market revenue: ${revenueSummary.error.message}. Apply sql/20261224140000_admin_market_revenue_summary.sql in Supabase.`
+    : null;
+  const revenueByCountry = new Map<string, {
+    revenue: number;
+    successfulTransactions: number;
+  }>(
+    (revenueSummary.data ?? []).map((row: {
+      country_code: string;
+      revenue_minor_units: number | string;
+      successful_transaction_count: number;
+    }) => [
+      row.country_code,
+      {
+        revenue: Number(row.revenue_minor_units),
+        successfulTransactions: Number(row.successful_transaction_count),
+      },
+    ] as [string, { revenue: number; successfulTransactions: number }])
+  );
 
-    metricsByCountry = new Map(
-      marketMetrics.map((metrics) => [
-        metrics.code,
-        {
-          ...metrics,
-          revenue: revenueByCountry.get(metrics.code)?.revenue ?? 0,
-          successfulTransactions:
-            revenueByCountry.get(metrics.code)?.successfulTransactions ?? 0,
-        },
-      ])
-    );
-  }
-
-  const tabs: { key: MarketsTab; label: string }[] = [
-    { key: "status", label: `Market Status & Auth (${activeCountries.length} active)` },
-    { key: "pricing", label: "Legacy Subscription Pricing" },
-  ];
+  metricsByCountry = new Map(
+    marketMetrics.map((metrics) => [
+      metrics.code,
+      {
+        ...metrics,
+        revenue: revenueByCountry.get(metrics.code)?.revenue ?? 0,
+        successfulTransactions:
+          revenueByCountry.get(metrics.code)?.successfulTransactions ?? 0,
+      },
+    ])
+  );
 
   return (
     <>
       <Header
         title="Markets"
-        description="Control country login, registration, and market availability. Provider Plan and Pro pricing are managed under Categories."
+        description="Market-level users, marketplace activity, and successful platform revenue. Configure pricing under Categories."
       />
       <main className="flex-1 space-y-5 overflow-y-auto p-6">
-        <div className="flex flex-wrap items-center gap-2 border-b border-paper-300 pb-3">
-          {tabs.map((tab) => (
-            <Link
-              key={tab.key}
-              href={`/countries?tab=${tab.key}`}
-              className={cn(
-                "rounded-md border px-3 py-1.5 text-xs font-medium transition-colors",
-                activeTab === tab.key
-                  ? "border-ink-900 bg-ink-900 text-paper-50"
-                  : "border-paper-300 bg-paper-100 text-ink-700 hover:bg-paper-200 hover:text-ink-900"
-              )}
-            >
-              {tab.label}
-            </Link>
-          ))}
-        </div>
-
-        {activeTab === "pricing" ? (
-          <SubscriptionPricingManager
-            countries={countries ?? []}
-            initialPrices={prices}
-          />
-        ) : (
-          <div className="space-y-3">
+        <div className="space-y-3">
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
               <StatCard
                 label="Markets"
@@ -196,17 +129,14 @@ export default async function CountriesPage({
                 icon={Users}
               />
               <StatCard
-                label="Active users"
+                label="Active accounts"
                 value={[...metricsByCountry.values()].reduce((total, row) => total + row.activeUsers, 0)}
                 icon={UserCheck}
                 tone="confirm"
               />
               <StatCard
                 label="Active requests"
-                value={[...metricsByCountry.values()].reduce(
-                  (total, row) => total + row.activeLoans + row.activeForex,
-                  0
-                )}
+                value={[...metricsByCountry.values()].reduce((total, row) => total + row.activeRequests, 0)}
                 icon={Layers}
               />
             </div>
@@ -250,7 +180,7 @@ export default async function CountriesPage({
                     <TableHead>Login &amp; App</TableHead>
                     <TableHead>Users</TableHead>
                     <TableHead>Active requests</TableHead>
-                    <TableHead>Successful revenue</TableHead>
+                    <TableHead>All-time successful revenue</TableHead>
                     <TableHead>Paid transactions</TableHead>
                     <TableHead>Quick Toggle</TableHead>
                     <TableHead className="text-right">Details</TableHead>
@@ -259,7 +189,6 @@ export default async function CountriesPage({
                 <TableBody>
                   {countries?.map((c) => {
                     const metrics = metricsByCountry.get(c.code);
-                    const activeRequests = (metrics?.activeLoans ?? 0) + (metrics?.activeForex ?? 0);
                     return (
                       <TableRow key={c.code}>
                         <TableCell>
@@ -283,7 +212,7 @@ export default async function CountriesPage({
                           <p>{metrics?.activeUsers ?? 0} active</p>
                         </TableCell>
                         <TableCell className="text-xs text-ink-500">
-                          {activeRequests}
+                          {metrics?.activeRequests ?? 0}
                         </TableCell>
                         <TableCell className="text-xs font-medium text-ink-800">
                           {revenueSummaryError
@@ -314,8 +243,7 @@ export default async function CountriesPage({
                 </TableBody>
               </Table>
             </div>
-          </div>
-        )}
+        </div>
       </main>
     </>
   );

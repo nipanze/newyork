@@ -25,9 +25,9 @@ begin
     coalesce(sum(transaction.amount), 0)::numeric,
     count(transaction.id)
   from public.countries country
-  left join public.transactions transaction
-    on transaction.country = country.code
-   and transaction.status = 'successful'
+  left join public.transactions tx
+    on tx.country = country.code
+   and tx.status = 'successful'
   group by country.code, country.currency_code
   order by country.code;
 end;
