@@ -13,12 +13,13 @@ import {
 } from "@/components/ui/table";
 import { CountryToggles } from "@/components/country-toggles";
 import { SubscriptionPricingManager } from "@/components/subscription-pricing-manager";
+import { ProviderMonetisationManager } from "@/components/provider-monetisation-manager";
 import { getParam, type DashboardSearchParams } from "@/lib/dashboard-filters";
 import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
-type MarketsTab = "status" | "pricing";
+type MarketsTab = "status" | "pricing" | "monetisation";
 
 export default async function CountriesPage({
   searchParams,
@@ -27,7 +28,8 @@ export default async function CountriesPage({
 }) {
   const params = await searchParams;
   const rawTab = getParam(params, "tab");
-  const activeTab: MarketsTab = rawTab === "pricing" ? "pricing" : "status";
+  const activeTab: MarketsTab =
+    rawTab === "pricing" || rawTab === "monetisation" ? rawTab : "status";
 
   const supabase = await createClient();
 
@@ -100,13 +102,14 @@ export default async function CountriesPage({
   const tabs: { key: MarketsTab; label: string }[] = [
     { key: "status", label: `Market Status & Auth (${activeCountries.length} active)` },
     { key: "pricing", label: "Subscription Pricing" },
+    { key: "monetisation", label: "Provider Monetisation" },
   ];
 
   return (
     <>
       <Header
         title="Markets & Subscription Pricing"
-        description="Control active countries for user login and registration, and manage subscription fees per currency. Category availability (including Forex) is managed per country or under Categories."
+        description="Control market access, legacy subscription fees, and the separate Provider Plan, category activation, and Pro pricing."
       />
       <main className="flex-1 space-y-5 overflow-y-auto p-6">
         <div className="flex flex-wrap items-center gap-2 border-b border-paper-300 pb-3">
@@ -131,6 +134,8 @@ export default async function CountriesPage({
             countries={countries ?? []}
             initialPrices={prices}
           />
+        ) : activeTab === "monetisation" ? (
+          <ProviderMonetisationManager countries={countries ?? []} />
         ) : (
           <div className="space-y-3">
             <Card>
