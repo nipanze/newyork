@@ -130,10 +130,8 @@ CREATE TYPE employment_type_enum AS ENUM (
 );
 
 CREATE TYPE subscription_plan_enum AS ENUM (
-    'free', 'lender', 'pro'
+    'free', 'provider', 'pro'
 );
--- `lender` is the legacy stored identifier for the public Provider plan.
--- Keep it to preserve existing subscriptions and entitlement checks.
 
 CREATE TYPE subscription_status_enum AS ENUM (
     'active', 'expired', 'cancelled', 'grace_period'
@@ -455,7 +453,6 @@ INSERT INTO system_settings (setting_key, setting_value, setting_type, category,
 -- TABLE: subscriptions
 -- Free plan → browse + post requests (no cost).
 -- Provider plan → make offers (paid subscription required).
--- Its stored enum value remains the legacy identifier `lender`.
 -- v5.0: amount_ugx renamed to amount_minor_units — currency is implied by
 -- the subscriber's profiles.country, not hardcoded to UGX. Same plan tiers
 -- and capabilities in every market; only the price differs.
@@ -479,7 +476,7 @@ CREATE TABLE subscriptions (
 
 COMMENT ON TABLE  subscriptions IS
 'One active subscription per user. free = no cost, browse and post requests.
- Provider (stored as `lender`) or Pro plan required to make offers. amount_minor_units is only meaningful
+ Provider or Pro plan required to make offers. amount_minor_units is only meaningful
  alongside the subscriber''s profiles.country -> countries.currency_code; the plan
  tiers themselves are identical across every market, only the price is localized.';
 
@@ -1821,7 +1818,7 @@ BEGIN
 
 PARTIES
 Borrower: %s
-Lender: %s
+Provider: %s
 
 LOCKED TERMS
 Loan amount: %s %s
@@ -1837,11 +1834,11 @@ LATE PAYMENT RULE
 A %s%% penalty applies only to a missed installment amount, not to the total loan balance.
 
 DISCLAIMER
-Nipanze provides this agreement for convenience only. The final obligation is solely between borrower and lender. Nipanze does not enforce repayment or hold funds.
+Nipanze provides this agreement for convenience only. The final obligation is solely between borrower and provider. Nipanze does not enforce repayment or hold funds.
 
 Audit timestamp: %s',
         COALESCE(p_borrower_name, 'Borrower'),
-        COALESCE(p_lender_name, 'Lender'),
+        COALESCE(p_lender_name, 'Provider'),
         p_currency_code,
         p_loan_amount,
         p_interest_rate_pct,
@@ -1945,7 +1942,8 @@ BEGIN
 
     SELECT setting_value::INT INTO v_max
     FROM system_settings
-    WHERE setting_key = ('max_active_requests_' || v_plan::TEXT)
+    WHERE setting_key = ('max_active_requests_' ||
+        CASE v_plan WHEN 'provider' THEN 'lender' ELSE v_plan::TEXT END)
       AND (country = NEW.country OR country IS NULL)
     ORDER BY country NULLS LAST
     LIMIT 1;
@@ -2088,7 +2086,7 @@ BEGIN
     FROM subscriptions
     WHERE user_id = NEW.lender_id AND status = 'active';
 
-    IF v_plan NOT IN ('lender', 'pro') THEN
+    IF v_plan NOT IN ('provider', 'pro') THEN
         RAISE EXCEPTION 'NIPANZE_SUBSCRIPTION_REQUIRED: A Provider or Pro subscription is required to make bids.'
             USING ERRCODE = 'P0014';
     END IF;
@@ -2359,7 +2357,7 @@ BEGIN
         'start_date', CURRENT_DATE,
         'end_date', CURRENT_DATE + (v_listing.duration_months || ' months')::INTERVAL,
         'duration_months', v_listing.duration_months,
-        'legal_disclaimer', 'Nipanze provides this agreement for convenience only. The final obligation is solely between borrower and lender. Nipanze does not enforce repayment or hold funds.',
+        'legal_disclaimer', 'Nipanze provides this agreement for convenience only. The final obligation is solely between borrower and provider. Nipanze does not enforce repayment or hold funds.',
         'locked_at', NOW()
     );
 
@@ -2724,10 +2722,7 @@ AS $$
 DECLARE
     v_plan TEXT;
 BEGIN
-    SELECT CASE plan::TEXT
-               WHEN 'lender' THEN 'provider'
-               ELSE plan::TEXT
-           END
+    SELECT plan::TEXT
     INTO v_plan
     FROM public.subscriptions
     WHERE user_id = auth.uid()
@@ -3880,7 +3875,7 @@ BEGIN
     SELECT plan INTO v_plan FROM subscriptions
     WHERE user_id = NEW.offer_maker_id AND status = 'active';
 
-    IF v_plan IS NULL OR v_plan NOT IN ('lender', 'pro') THEN
+    IF v_plan IS NULL OR v_plan NOT IN ('provider', 'pro') THEN
         RAISE EXCEPTION 'NIPANZE_SUBSCRIPTION_REQUIRED: A Provider or Pro subscription is required to make forex offers.'
             USING ERRCODE = 'P0113';
     END IF;
@@ -5150,7 +5145,7 @@ ON CONFLICT (id) DO UPDATE SET
     account_status = EXCLUDED.account_status;
 
 INSERT INTO public.subscriptions (user_id, plan, status, amount_minor_units, started_at, expires_at, auto_renew) VALUES
-('10000000-0000-0000-0000-000000000137', 'lender', 'active', 35000, '2026-03-01 09:00:00', '2028-03-01 09:00:00', TRUE),
+('10000000-0000-0000-0000-000000000137', 'provider', 'active', 35000, '2026-03-01 09:00:00', '2028-03-01 09:00:00', TRUE),
 ('10000000-0000-0000-0000-000000000138', 'free',   'active', 0,     '2026-03-01 09:05:00', NULL, TRUE)
 ON CONFLICT (user_id) DO UPDATE SET
     plan = EXCLUDED.plan, status = EXCLUDED.status, amount_minor_units = EXCLUDED.amount_minor_units,
@@ -5857,7 +5852,7 @@ ORDER BY listings DESC, pair;
 
 -- ============================================
 -- PATCH: Subscription Pricing Per Currency / Market
--- Allows admin to configure monthly subscription fees (Provider stored as lender, Pro)
+-- Allows admin to configure monthly subscription fees (Provider, Pro)
 -- for every active or supported currency market.
 -- ============================================
 
@@ -5865,7 +5860,7 @@ CREATE TABLE IF NOT EXISTS public.subscription_prices (
     id                 UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     country_code       TEXT NOT NULL REFERENCES public.countries(code) ON DELETE CASCADE,
     currency_code      TEXT NOT NULL,
-    plan               public.subscription_plan_enum NOT NULL, -- 'lender', 'pro'
+    plan               public.subscription_plan_enum NOT NULL, -- 'provider', 'pro'
     price_amount       NUMERIC(12, 2) NOT NULL DEFAULT 0,
     price_minor_units  BIGINT NOT NULL DEFAULT 0,
     created_at         TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -5874,7 +5869,7 @@ CREATE TABLE IF NOT EXISTS public.subscription_prices (
 );
 
 COMMENT ON TABLE public.subscription_prices IS
-'Stores country/currency specific pricing for paid subscription plans (Provider stored as lender, Pro). Admin managed.';
+'Stores country/currency specific pricing for paid subscription plans (Provider and Pro). Admin managed.';
 
 -- Indexes
 CREATE INDEX IF NOT EXISTS idx_subscription_prices_country ON public.subscription_prices (country_code);
@@ -5916,21 +5911,21 @@ CREATE POLICY "subscription_prices: admin write"
 
 -- Seed default pricing for supported EAC markets
 INSERT INTO public.subscription_prices (country_code, currency_code, plan, price_amount, price_minor_units) VALUES
-    ('UG', 'UGX', 'lender', 19900, 19900),
+    ('UG', 'UGX', 'provider', 19900, 19900),
     ('UG', 'UGX', 'pro',    49900, 49900),
-    ('KE', 'KES', 'lender', 690,   690),
+    ('KE', 'KES', 'provider', 690,   690),
     ('KE', 'KES', 'pro',    1790,  1790),
-    ('TZ', 'TZS', 'lender', 12900, 12900),
+    ('TZ', 'TZS', 'provider', 12900, 12900),
     ('TZ', 'TZS', 'pro',    32900, 32900),
-    ('RW', 'RWF', 'lender', 6500,  6500),
+    ('RW', 'RWF', 'provider', 6500,  6500),
     ('RW', 'RWF', 'pro',    16500, 16500),
-    ('BI', 'BIF', 'lender', 15000, 15000),
+    ('BI', 'BIF', 'provider', 15000, 15000),
     ('BI', 'BIF', 'pro',    38000, 38000),
-    ('SS', 'SSP', 'lender', 2500,  2500),
+    ('SS', 'SSP', 'provider', 2500,  2500),
     ('SS', 'SSP', 'pro',    6500,  6500),
-    ('CD', 'CDF', 'lender', 14000, 14000),
+    ('CD', 'CDF', 'provider', 14000, 14000),
     ('CD', 'CDF', 'pro',    35000, 35000),
-    ('SO', 'SOS', 'lender', 3000,  3000),
+    ('SO', 'SOS', 'provider', 3000,  3000),
     ('SO', 'SOS', 'pro',    7500,  7500)
 ON CONFLICT (country_code, plan) DO UPDATE SET
     price_amount = EXCLUDED.price_amount,
@@ -7108,7 +7103,7 @@ COMMIT;
 -- Plan-based active loan request limits.
 -- Policy:
 --   Free   = 3 active loan requests
---   Provider = 8 active loan requests (stored as legacy value `lender`)
+--   Provider = 8 active loan requests
 --   Pro    = 20 active loan requests
 --
 -- Only status = 'active' counts. Contracted, expired, and cancelled requests
@@ -7163,7 +7158,8 @@ BEGIN
 
     SELECT setting_value::INT INTO v_max
     FROM system_settings
-    WHERE setting_key = ('max_active_requests_' || v_plan::TEXT)
+    WHERE setting_key = ('max_active_requests_' ||
+        CASE v_plan WHEN 'provider' THEN 'lender' ELSE v_plan::TEXT END)
       AND (country = NEW.country OR country IS NULL)
     ORDER BY country NULLS LAST
     LIMIT 1;
@@ -7354,7 +7350,7 @@ CREATE TABLE IF NOT EXISTS public.referral_campaigns (
     max_reward_per_referral BIGINT,
     campaign_budget BIGINT,
     max_referrals INTEGER,
-    eligible_plans TEXT[] NOT NULL DEFAULT ARRAY['free','lender','pro']::TEXT[],
+    eligible_plans TEXT[] NOT NULL DEFAULT ARRAY['free','provider','pro']::TEXT[],
     terms TEXT,
     created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -8403,8 +8399,8 @@ AS $$
 BEGIN
     IF NEW.status = 'active' AND (TG_OP = 'INSERT' OR OLD.status IS DISTINCT FROM NEW.status OR OLD.plan IS DISTINCT FROM NEW.plan) THEN
         PERFORM public.qualify_referral_for_event(NEW.user_id, 'first_paid_subscription');
-        IF NEW.plan IN ('lender', 'pro') THEN
-            PERFORM public.qualify_referral_for_event(NEW.user_id, 'first_lender_or_pro_subscription');
+        IF NEW.plan IN ('provider', 'pro') THEN
+            PERFORM public.qualify_referral_for_event(NEW.user_id, 'first_provider_or_pro_subscription');
         END IF;
     END IF;
     RETURN NEW;
@@ -8448,7 +8444,7 @@ CREATE TABLE IF NOT EXISTS public.referral_campaigns (
     max_reward_per_referral BIGINT,
     campaign_budget BIGINT,
     max_referrals INTEGER,
-    eligible_plans TEXT[] NOT NULL DEFAULT ARRAY['free','lender','pro']::TEXT[],
+    eligible_plans TEXT[] NOT NULL DEFAULT ARRAY['free','provider','pro']::TEXT[],
     terms TEXT,
     created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -8673,7 +8669,7 @@ INSERT INTO public.referral_campaigns (
     20000,
     5000000,
     500,
-    ARRAY['free','lender','pro']::TEXT[],
+    ARRAY['free','provider','pro']::TEXT[],
     'Demo campaign for Uganda marketer testing. Reward is paid only after qualification review.',
     '10000000-0000-0000-0000-000000000015',
     '2026-01-01 08:00:00',
@@ -8694,7 +8690,7 @@ INSERT INTO public.referral_campaigns (
     750,
     300000,
     400,
-    ARRAY['free','lender','pro']::TEXT[],
+    ARRAY['free','provider','pro']::TEXT[],
     'Demo campaign for Kenya marketer testing. Currency stays KES.',
     '10000000-0000-0000-0000-000000000032',
     '2026-02-01 08:00:00',
@@ -9202,7 +9198,7 @@ BEGIN
     FROM subscriptions
     WHERE user_id = NEW.lender_id AND status = 'active';
 
-    IF v_plan NOT IN ('lender', 'pro') THEN
+    IF v_plan NOT IN ('provider', 'pro') THEN
         RAISE EXCEPTION 'NIPANZE_SUBSCRIPTION_REQUIRED: A Provider or Pro subscription is required to make bids.'
             USING ERRCODE = 'P0014';
     END IF;
@@ -9389,7 +9385,7 @@ BEGIN
     FROM subscriptions
     WHERE user_id = NEW.offer_maker_id AND status = 'active';
 
-    IF v_plan NOT IN ('lender', 'pro') THEN
+    IF v_plan NOT IN ('provider', 'pro') THEN
         RAISE EXCEPTION 'NIPANZE_SUBSCRIPTION_REQUIRED: A Provider or Pro subscription is required to make forex offers.'
             USING ERRCODE = 'P0014';
     END IF;
@@ -14305,7 +14301,7 @@ on conflict (slug) do update
 insert into public.need_capabilities
   (slug, category_slug, name, is_active)
 values
-  ('money_lender_private_lender', 'financial_services', 'Money Lender / Private Lender', true)
+  ('money_lender_private_lender', 'financial_services', 'Private Financing Provider', true)
 on conflict (slug) do update
   set name          = excluded.name,
       category_slug = excluded.category_slug,

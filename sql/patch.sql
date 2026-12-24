@@ -8733,12 +8733,13 @@ BEGIN
 
   SELECT setting_value::integer INTO v_limit
   FROM public.system_settings
-  WHERE setting_key = 'max_active_requests_' || v_plan::text
+  WHERE setting_key = 'max_active_requests_' ||
+    CASE v_plan WHEN 'provider' THEN 'lender' ELSE v_plan::text END
     AND (country = v_country OR country IS NULL)
   ORDER BY country NULLS LAST
   LIMIT 1;
   v_limit := COALESCE(v_limit, CASE v_plan
-    WHEN 'free' THEN 3 WHEN 'lender' THEN 8 WHEN 'pro' THEN 20 END);
+    WHEN 'free' THEN 3 WHEN 'provider' THEN 8 WHEN 'pro' THEN 20 END);
 
   SELECT
     (SELECT count(*) FROM public.loan_requests lr
@@ -8801,7 +8802,7 @@ BEGIN
   v_plan := COALESCE(v_plan, 'free'::public.subscription_plan_enum);
 
   IF v_plan = 'pro' THEN RETURN NEW; END IF;
-  IF v_plan <> 'lender' THEN
+  IF v_plan <> 'provider' THEN
     RAISE EXCEPTION 'NIPANZE_SUBSCRIPTION_REQUIRED: Provider or Pro is required to respond to Needs.'
       USING ERRCODE = 'P0001';
   END IF;
@@ -9949,10 +9950,14 @@ begin
       where user_id=p.id and status='active' order by created_at desc limit 1) s on true
     where p.id=v_user;
   select setting_value::int into v_max from public.system_settings
-    where setting_key='loan_products_max_active_'||v_plan and (country=v_country or country is null)
+    where setting_key='loan_products_max_active_'||
+      case v_plan when 'provider' then 'lender' else v_plan end
+      and (country=v_country or country is null)
     order by (country=v_country) desc nulls last limit 1;
   select setting_value::int into v_featured_max from public.system_settings
-    where setting_key='loan_products_max_featured_'||v_plan and (country=v_country or country is null)
+    where setting_key='loan_products_max_featured_'||
+      case v_plan when 'provider' then 'lender' else v_plan end
+      and (country=v_country or country is null)
     order by (country=v_country) desc nulls last limit 1;
   if v_max is null or v_featured_max is null then raise exception 'Loan product limits are not configured.' using errcode='P0206'; end if;
   select count(*) into v_active from public.loan_products where provider_id=v_user and status='active' and id<>p_product_id;
@@ -9993,9 +9998,13 @@ begin
   select coalesce(s.plan::text,'free'),p.country into v_plan,v_country from public.profiles p
    left join lateral(select plan from public.subscriptions where user_id=p.id and status='active'
    order by created_at desc limit 1)s on true where p.id=auth.uid();
-  select setting_value::int into v_limit from public.system_settings where setting_key='loan_products_max_active_'||v_plan
+  select setting_value::int into v_limit from public.system_settings
+   where setting_key='loan_products_max_active_'||
+     case v_plan when 'provider' then 'lender' else v_plan end
    and(country=v_country or country is null) order by(country=v_country) desc nulls last limit 1;
-  select setting_value::int into v_featured_limit from public.system_settings where setting_key='loan_products_max_featured_'||v_plan
+  select setting_value::int into v_featured_limit from public.system_settings
+   where setting_key='loan_products_max_featured_'||
+     case v_plan when 'provider' then 'lender' else v_plan end
    and(country=v_country or country is null) order by(country=v_country) desc nulls last limit 1;
   select count(*) into v_count from public.loan_products where provider_id=auth.uid() and status='active';
   select count(*) into v_featured from public.loan_products where provider_id=auth.uid() and status='active' and is_featured;
@@ -14123,8 +14132,8 @@ NOTIFY pgrst, 'reload schema';
 -- BEGIN MERGED FILE: 20261210000000_provider_plan_public_name.sql
 -- ============================================================================
 
--- Keep the legacy subscription enum and setting keys unchanged while removing
--- "Lender" from existing Provider-plan error messages and admin descriptions.
+-- Keep setting keys and loan-role labels unchanged while using Provider-plan
+-- wording in error messages and admin descriptions.
 BEGIN;
 
 DO $$
@@ -14158,11 +14167,11 @@ BEGIN
         JOIN pg_namespace n ON n.oid = p.pronamespace
         WHERE n.nspname = 'public'
           AND p.proname = 'admin_update_need_category_control'
-          AND p.prosrc LIKE '%Allowed plans must contain only free, lender, and pro.%'
+          AND p.prosrc LIKE '%Allowed plans must contain only free, provider, and pro.%'
     LOOP
         EXECUTE replace(
             v_function.definition,
-            'Allowed plans must contain only free, lender, and pro.',
+            'Allowed plans must contain only free, provider, and pro.',
             'Allowed plans must contain only Free, Provider, and Pro.'
         );
     END LOOP;
@@ -14323,7 +14332,7 @@ begin
 
   if v_type = 'company' then
     if v_plan <> 'pro' then v_missing := array_append(v_missing, 'pro_subscription'); end if;
-  elsif v_plan not in ('lender', 'provider') then
+  elsif v_plan <> 'provider' then
     v_missing := array_append(v_missing, 'provider_subscription');
   end if;
 
@@ -14628,7 +14637,7 @@ create table if not exists public.provider_activation_policy (
   individual_allowance integer not null default 5 check (individual_allowance >= 0),
   company_allowance integer not null default 12 check (company_allowance >= 0),
   tier_costs jsonb not null default '{"A":1,"B":2,"C":3}'::jsonb,
-  individual_plan text not null default 'lender',
+  individual_plan text not null default 'provider',
   company_plan text not null default 'pro',
   updated_at timestamptz not null default now(),
   updated_by uuid references auth.users(id),
@@ -16376,7 +16385,7 @@ set search_path=public,private,pg_temp as $$
 begin
   if tg_op<>'DELETE' and new.status::text='active'
      and (new.expires_at is null or new.expires_at>now())
-     and new.plan::text in ('lender','provider','pro') then
+     and new.plan::text in ('provider','pro') then
     perform private.auto_activate_no_proof_provider_services(new.user_id);
   end if;
   return new;
@@ -16439,7 +16448,7 @@ begin
       v_reason:=case when v_pc.activation_status='suspended' then 'unavailable' else 'not_activated' end;
       continue;
     end if;
-    if v_plan not in ('lender','provider','pro') then
+    if v_plan not in ('provider','pro') then
       v_reason:='subscription_expired'; continue;
     end if;
     v_status:=private.provider_offer_activation_status(v_pc.id);
@@ -16543,7 +16552,7 @@ begin
     select cp.provider_type into v_identity from public.provider_category_profiles cp
       join public.need_capabilities n on n.category_slug=cp.category_slug
       where cp.user_id=v_user and n.slug=v_capability.capability_slug limit 1;
-    if v_plan not in ('lender','provider','pro') then
+    if v_plan not in ('provider','pro') then
       v_last_missing:=jsonb_build_array('provider_subscription');
       continue;
     end if;
@@ -16869,7 +16878,7 @@ BEGIN
         'start_date', CURRENT_DATE,
         'end_date', CURRENT_DATE + (v_listing.duration_months || ' months')::INTERVAL,
         'duration_months', v_listing.duration_months,
-        'legal_disclaimer', 'Nipanze provides this agreement for convenience only. The final obligation is solely between borrower and lender. Nipanze does not enforce repayment or hold funds.',
+        'legal_disclaimer', 'Nipanze provides this agreement for convenience only. The final obligation is solely between borrower and provider. Nipanze does not enforce repayment or hold funds.',
         'locked_at', NOW()
     );
 
@@ -17114,12 +17123,12 @@ ALTER TABLE public.need_categories
 
 ALTER TABLE public.need_categories
   ADD COLUMN IF NOT EXISTS allowed_plans TEXT[] NOT NULL
-    DEFAULT ARRAY['free', 'lender', 'pro']::TEXT[];
+    DEFAULT ARRAY['free', 'provider', 'pro']::TEXT[];
 
 ALTER TABLE public.need_categories
   DROP CONSTRAINT IF EXISTS chk_need_categories_allowed_plans,
   ADD CONSTRAINT chk_need_categories_allowed_plans
-    CHECK (allowed_plans <@ ARRAY['free', 'lender', 'pro']::TEXT[]);
+    CHECK (allowed_plans <@ ARRAY['free', 'provider', 'pro']::TEXT[]);
 
 CREATE TABLE IF NOT EXISTS public.need_category_country_settings (
   country_code TEXT NOT NULL REFERENCES public.countries(code) ON DELETE CASCADE,
@@ -17717,7 +17726,7 @@ BEGIN
     RAISE EXCEPTION 'Tier must be A, B, or C.';
   END IF;
   IF p_allowed_plans IS NOT NULL
-     AND NOT (p_allowed_plans <@ ARRAY['free', 'lender', 'pro']::TEXT[]) THEN
+     AND NOT (p_allowed_plans <@ ARRAY['free', 'provider', 'pro']::TEXT[]) THEN
     RAISE EXCEPTION 'Allowed plans must contain only Free, Provider, and Pro.';
   END IF;
 
@@ -18572,7 +18581,7 @@ BEGIN
     WHERE user_id = NEW.offer_maker_id
       AND status = 'active';
 
-    IF v_plan NOT IN ('lender', 'pro') THEN
+    IF v_plan NOT IN ('provider', 'pro') THEN
         RAISE EXCEPTION 'NIPANZE_SUBSCRIPTION_REQUIRED: A Provider or Pro subscription is required to make forex offers.'
             USING ERRCODE = 'P0014';
     END IF;
@@ -18874,7 +18883,7 @@ CREATE TABLE IF NOT EXISTS public.referral_campaigns (
     max_reward_per_referral BIGINT,
     campaign_budget BIGINT,
     max_referrals INTEGER,
-    eligible_plans TEXT[] NOT NULL DEFAULT ARRAY['free','lender','pro']::TEXT[],
+    eligible_plans TEXT[] NOT NULL DEFAULT ARRAY['free','provider','pro']::TEXT[],
     terms TEXT,
     created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -19958,8 +19967,7 @@ commit;
 -- BEGIN MERGED FILE: patch_provider_subscription_rpc_public_name.sql
 -- ============================================================================
 
--- Return the public Provider plan name from the subscription RPC while
--- preserving the legacy `lender` value in subscriptions and its enum.
+-- Return the stored Provider plan name directly from the subscription RPC.
 BEGIN;
 
 CREATE OR REPLACE FUNCTION public.get_my_subscription_plan()
@@ -19970,10 +19978,7 @@ AS $$
 DECLARE
     v_plan TEXT;
 BEGIN
-    SELECT CASE plan::TEXT
-               WHEN 'lender' THEN 'provider'
-               ELSE plan::TEXT
-           END
+    SELECT plan::TEXT
     INTO v_plan
     FROM public.subscriptions
     WHERE user_id = auth.uid()
@@ -21677,7 +21682,7 @@ BEGIN
   ORDER BY country NULLS LAST
   LIMIT 1;
   v_limit := COALESCE(v_limit, CASE v_plan
-    WHEN 'free' THEN 3 WHEN 'lender' THEN 8 WHEN 'pro' THEN 20 END);
+    WHEN 'free' THEN 3 WHEN 'provider' THEN 8 WHEN 'pro' THEN 20 END);
 
   SELECT
     (SELECT count(*) FROM public.loan_requests lr

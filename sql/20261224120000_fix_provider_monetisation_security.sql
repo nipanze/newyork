@@ -39,7 +39,7 @@ set status = 'expired',
 where plan = 'pro'
   and status = 'active';
 
--- A Provider Plan is the lender entitlement only. Pro is a separate membership
+-- A Provider Plan grants provider offer entitlements only. Pro is a separate membership
 -- and must never satisfy the offer-subscription allowance.
 create or replace function private.active_provider_plan(p_user_id uuid)
 returns text
@@ -51,7 +51,7 @@ as $$
     from public.subscriptions s
     where s.user_id = p_user_id
       and s.status = 'active'
-      and s.plan = 'lender'
+      and s.plan = 'provider'
       and s.expires_at is not null
       and s.expires_at > now()
     order by s.expires_at desc
@@ -72,7 +72,7 @@ as $$
     from public.subscriptions s
     where s.user_id = p_user_id
       and s.status = 'active'
-      and s.plan = 'lender'
+      and s.plan = 'provider'
       and s.expires_at is not null
       and s.expires_at > now()
   );
@@ -469,7 +469,7 @@ begin
   from public.subscriptions
   where user_id = v_payment.user_id
     and status = 'active'
-    and plan = 'lender'
+    and plan = 'provider'
   order by expires_at desc nulls last
   for update;
 
@@ -537,7 +537,7 @@ begin
   if v_subscription.id is not null then
     v_history := coalesce(v_subscription.renewal_history, '[]'::jsonb);
     update public.subscriptions
-    set plan = 'lender',
+    set plan = 'provider',
         status = 'active',
         duration_type = v_payment.duration_type,
         started_at = v_start,
@@ -553,7 +553,7 @@ begin
       user_id, plan, status, duration_type, started_at, expires_at,
       amount_minor_units, payment_tx_ref, renewal_history
     ) values (
-      v_payment.user_id, 'lender', 'active', v_payment.duration_type,
+      v_payment.user_id, 'provider', 'active', v_payment.duration_type,
       v_start, v_expires, v_payment.amount_minor_units, p_tx_ref,
       jsonb_build_array(v_event)
     )
