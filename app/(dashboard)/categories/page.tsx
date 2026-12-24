@@ -4,6 +4,7 @@ import { Header } from "@/components/header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CategoryMarketControl } from "@/components/category-market-control";
 import { ProviderMonetisationManager } from "@/components/provider-monetisation-manager";
+import { ProviderCategoryRegistrationManager } from "@/components/provider-category-registration-manager";
 import { getParam, type DashboardSearchParams } from "@/lib/dashboard-filters";
 import { cn } from "@/lib/utils";
 
@@ -15,7 +16,11 @@ export default async function CategoriesPage({
   searchParams: Promise<DashboardSearchParams>;
 }) {
   const params = await searchParams;
-  const activeTab = getParam(params, "tab") === "monetisation" ? "monetisation" : "categories";
+  const requestedTab = getParam(params, "tab");
+  const activeTab =
+    requestedTab === "monetisation" || requestedTab === "registrations"
+      ? requestedTab
+      : "categories";
   const supabase = await createClient();
   const [
     { data: categories, error: categoriesError },
@@ -91,10 +96,15 @@ export default async function CategoriesPage({
         {[
           { key: "categories", label: "Marketplace categories" },
           { key: "monetisation", label: "Provider & Pro pricing" },
+          { key: "registrations", label: "Provider activations" },
         ].map((tab) => (
           <Link
             key={tab.key}
-            href={tab.key === "categories" ? "/categories" : "/categories?tab=monetisation"}
+            href={
+              tab.key === "categories"
+                ? "/categories"
+                : `/categories?tab=${tab.key}`
+            }
             className={cn(
               "rounded-md border px-3 py-1.5 text-xs font-medium transition-colors",
               activeTab === tab.key
@@ -109,6 +119,8 @@ export default async function CategoriesPage({
 
       {activeTab === "monetisation" ? (
         <ProviderMonetisationManager countries={countries ?? []} />
+      ) : activeTab === "registrations" ? (
+        <ProviderCategoryRegistrationManager />
       ) : (
         <Card>
           <CardHeader>
