@@ -47,7 +47,8 @@ Provider entitlement checks and pricing.
 - **Forex**: forex request oversight, cancellation/restoration, and persistent review flags.
 - **Marketers**: referral agents, campaigns, referral attribution, rewards, payouts, risk review,
   and performance analytics for Nipanze-owned marketing rewards only.
-- **Markets & pricing**: country activation, forex enablement, and subscription pricing by market.
+- **Markets & monetisation**: country activation, forex enablement, and per-country category activation,
+  Provider Plan duration, and separate Pro Membership prices and availability.
 - **Settings**: global and per-country `system_settings` overrides.
 - **Transactions**: Nipanze revenue records for subscriptions and future platform fees only.
 - **Audit logs**: read-only compliance and admin activity trail.

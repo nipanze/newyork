@@ -1,5 +1,8 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { requireAdmin } from "@/lib/supabase/require-admin";
 import { Header } from "@/components/header";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -12,7 +15,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { CountryToggles } from "@/components/country-toggles";
-import { SubscriptionPricingManager } from "@/components/subscription-pricing-manager";
+import { MonetisationPricingManager } from "@/components/monetisation-pricing-manager";
 import { getParam, type DashboardSearchParams } from "@/lib/dashboard-filters";
 import { cn } from "@/lib/utils";
 
@@ -40,22 +43,53 @@ export default async function CountriesPage({
 
   const activeCountries = (countries ?? []).filter((country) => country.is_active);
 
-  let prices: {
-    id: string;
+  let providerOptions: {
     country_code: string;
     currency_code: string;
-    plan: "lender" | "pro";
-    price_amount: number;
+    duration_type: "daily" | "weekly" | "monthly";
+    duration_days: number;
     price_minor_units: number;
-    updated_at: string;
+    enabled: boolean;
+  }[] = [];
+  let categoryPrices: {
+    country_code: string;
+    currency_code: string;
+    tier: "A" | "B" | "C";
+    activation_price_minor_units: number;
+    enabled: boolean;
+  }[] = [];
+  let proOptions: {
+    country_code: string;
+    currency_code: string;
+    price_minor_units: number;
+    enabled: boolean;
   }[] = [];
 
   if (activeTab === "pricing") {
-    const { data: priceRows, error: pricesError } = await supabase
-      .from("subscription_prices")
-      .select("id, country_code, currency_code, plan, price_amount, price_minor_units, updated_at");
-    if (pricesError) throw new Error(`Could not load subscription pricing: ${pricesError.message}`);
-    prices = priceRows ?? [];
+    const adminAccess = await requireAdmin();
+    if ("error" in adminAccess) redirect("/login");
+    const adminClient = createAdminClient();
+    const [
+      { data: planRows, error: planError },
+      { data: activationRows, error: activationError },
+      { data: proRows, error: proError },
+    ] = await Promise.all([
+      adminClient
+        .from("provider_plan_options")
+        .select("country_code, currency_code, duration_type, duration_days, price_minor_units, enabled"),
+      adminClient
+        .from("category_activation_prices")
+        .select("country_code, currency_code, tier, activation_price_minor_units, enabled"),
+      adminClient
+        .from("pro_membership_options")
+        .select("country_code, currency_code, price_minor_units, enabled"),
+    ]);
+    if (planError) throw new Error(`Could not load Provider Plan options: ${planError.message}`);
+    if (activationError) throw new Error(`Could not load category activation prices: ${activationError.message}`);
+    if (proError) throw new Error(`Could not load Pro Membership options: ${proError.message}`);
+    providerOptions = planRows ?? [];
+    categoryPrices = activationRows ?? [];
+    proOptions = proRows ?? [];
   }
 
   let metricsByCountry = new Map<
@@ -106,7 +140,7 @@ export default async function CountriesPage({
     <>
       <Header
         title="Markets & Subscription Pricing"
-        description="Control active countries for user login and registration, and manage subscription fees per currency. Category availability (including Forex) is managed per country or under Categories."
+        description="Control market availability and configure category activation, Provider Plan, and Pro Membership pricing per country."
       />
       <main className="flex-1 space-y-5 overflow-y-auto p-6">
         <div className="flex flex-wrap items-center gap-2 border-b border-paper-300 pb-3">
@@ -127,9 +161,11 @@ export default async function CountriesPage({
         </div>
 
         {activeTab === "pricing" ? (
-          <SubscriptionPricingManager
+          <MonetisationPricingManager
             countries={countries ?? []}
-            initialPrices={prices}
+            providerOptions={providerOptions}
+            categoryPrices={categoryPrices}
+            proOptions={proOptions}
           />
         ) : (
           <div className="space-y-3">
