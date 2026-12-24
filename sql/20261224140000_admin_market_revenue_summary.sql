@@ -22,8 +22,8 @@ begin
   select
     country.code,
     country.currency_code,
-    coalesce(sum(transaction.amount), 0)::numeric,
-    count(transaction.id)
+    coalesce(sum(tx.amount), 0)::numeric,
+    count(tx.id)
   from public.countries country
   left join public.transactions tx
     on tx.country = country.code
