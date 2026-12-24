@@ -1,11 +1,21 @@
+import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { Header } from "@/components/header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CategoryMarketControl } from "@/components/category-market-control";
+import { ProviderMonetisationManager } from "@/components/provider-monetisation-manager";
+import { getParam, type DashboardSearchParams } from "@/lib/dashboard-filters";
+import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
-export default async function CategoriesPage() {
+export default async function CategoriesPage({
+  searchParams,
+}: {
+  searchParams: Promise<DashboardSearchParams>;
+}) {
+  const params = await searchParams;
+  const activeTab = getParam(params, "tab") === "monetisation" ? "monetisation" : "categories";
   const supabase = await createClient();
   const [
     { data: categories, error: categoriesError },
@@ -18,7 +28,7 @@ export default async function CategoriesPage() {
       .order("verification_tier")
       .order("sort_order")
       .order("name"),
-    supabase.from("countries").select("code, name, is_active").order("name"),
+    supabase.from("countries").select("code, name, currency_code, phone_prefix, is_active").order("name"),
     (supabase as any)
       .from("need_category_country_settings")
       .select("category_slug, country_code, is_enabled"),
@@ -74,36 +84,60 @@ export default async function CategoriesPage() {
     <div className="flex-1 space-y-6 p-6">
       <Header
         title="Categories"
-        description="Overview of marketplace categories. Click any category to configure its tier, plans, per-country availability, and sub-catalogs."
+        description="Manage marketplace categories, their country-specific activation prices, and Provider Plan and Pro pricing."
       />
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-sm">Marketplace categories</CardTitle>
-        </CardHeader>
-        <CardContent className="p-5">
-          {categoriesError && !missingCategoryControls ? (
-            <p role="alert" className="text-sm text-clay-alert">
-              Could not load request categories: {categoriesError.message}
-            </p>
-          ) : missingCategoryControls ? (
-            <p role="alert" className="text-sm text-clay-alert">
-              Apply <code>sql/patch_category_market_control.sql</code> to enable category controls.
-            </p>
-          ) : overridesError ? (
-            <p role="alert" className="text-sm text-clay-alert">
-              Could not load market-specific category availability: {overridesError.message}
-            </p>
-          ) : (
-            <CategoryMarketControl
-              categories={categories ?? []}
-              countries={countries ?? []}
-              countryOverrides={countryOverrides ?? []}
-              requestedPostsBySlug={requestedPostsBySlug}
-            />
-          )}
-        </CardContent>
-      </Card>
+      <div className="flex flex-wrap items-center gap-2 border-b border-paper-300 pb-3">
+        {[
+          { key: "categories", label: "Marketplace categories" },
+          { key: "monetisation", label: "Provider & Pro pricing" },
+        ].map((tab) => (
+          <Link
+            key={tab.key}
+            href={tab.key === "categories" ? "/categories" : "/categories?tab=monetisation"}
+            className={cn(
+              "rounded-md border px-3 py-1.5 text-xs font-medium transition-colors",
+              activeTab === tab.key
+                ? "border-ink-900 bg-ink-900 text-paper-50"
+                : "border-paper-300 bg-paper-100 text-ink-700 hover:bg-paper-200 hover:text-ink-900"
+            )}
+          >
+            {tab.label}
+          </Link>
+        ))}
+      </div>
+
+      {activeTab === "monetisation" ? (
+        <ProviderMonetisationManager countries={countries ?? []} />
+      ) : (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-sm">Marketplace categories</CardTitle>
+          </CardHeader>
+          <CardContent className="p-5">
+            {categoriesError && !missingCategoryControls ? (
+              <p role="alert" className="text-sm text-clay-alert">
+                Could not load request categories: {categoriesError.message}
+              </p>
+            ) : missingCategoryControls ? (
+              <p role="alert" className="text-sm text-clay-alert">
+                Apply <code>sql/patch_category_market_control.sql</code> to enable category controls.
+              </p>
+            ) : overridesError ? (
+              <p role="alert" className="text-sm text-clay-alert">
+                Could not load market-specific category availability: {overridesError.message}
+              </p>
+            ) : (
+              <CategoryMarketControl
+                categories={categories ?? []}
+                countries={countries ?? []}
+                countryOverrides={countryOverrides ?? []}
+                requestedPostsBySlug={requestedPostsBySlug}
+              />
+            )}
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

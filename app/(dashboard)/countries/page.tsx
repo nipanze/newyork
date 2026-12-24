@@ -13,13 +13,14 @@ import {
 } from "@/components/ui/table";
 import { CountryToggles } from "@/components/country-toggles";
 import { SubscriptionPricingManager } from "@/components/subscription-pricing-manager";
-import { ProviderMonetisationManager } from "@/components/provider-monetisation-manager";
+import { StatCard } from "@/components/stat-card";
 import { getParam, type DashboardSearchParams } from "@/lib/dashboard-filters";
-import { cn } from "@/lib/utils";
+import { cn, formatAmount } from "@/lib/utils";
+import { Globe2, Layers, Users, UserCheck } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
-type MarketsTab = "status" | "pricing" | "monetisation";
+type MarketsTab = "status" | "pricing";
 
 export default async function CountriesPage({
   searchParams,
@@ -28,8 +29,7 @@ export default async function CountriesPage({
 }) {
   const params = await searchParams;
   const rawTab = getParam(params, "tab");
-  const activeTab: MarketsTab =
-    rawTab === "pricing" || rawTab === "monetisation" ? rawTab : "status";
+  const activeTab: MarketsTab = rawTab === "pricing" ? "pricing" : "status";
 
   const supabase = await createClient();
 
@@ -62,54 +62,102 @@ export default async function CountriesPage({
 
   let metricsByCountry = new Map<
     string,
-    { code: string; users: number; activeLoans: number; activeForex: number }
+    {
+      code: string;
+      users: number;
+      activeUsers: number;
+      activeLoans: number;
+      activeForex: number;
+      revenue: number;
+      successfulTransactions: number;
+    }
   >();
+  let revenueSummaryError: string | null = null;
 
   if (activeTab === "status") {
-    const marketMetrics = await Promise.all(
-      (countries ?? []).map(async (country) => {
-        const [users, loans, forex] = await Promise.all([
-          supabase
-            .from("profiles")
-            .select("id", { count: "exact", head: true })
-            .eq("country", country.code),
-          supabase
-            .from("loan_requests")
-            .select("id", { count: "exact", head: true })
-            .eq("country", country.code)
-            .eq("status", "active"),
-          (supabase as any)
-            .from("forex_requests")
-            .select("id", { count: "exact", head: true })
-            .eq("country", country.code)
-            .eq("status", "active"),
-        ]);
-        const error = users.error ?? loans.error ?? forex.error;
-        if (error) {
-          throw new Error(`Could not load activity for ${country.code}: ${error.message}`);
-        }
-        return {
-          code: country.code,
-          users: users.count ?? 0,
-          activeLoans: loans.count ?? 0,
-          activeForex: forex.count ?? 0,
-        };
-      })
+    const [marketMetrics, revenueSummary] = await Promise.all([
+      Promise.all(
+        (countries ?? []).map(async (country) => {
+          const [users, activeUsers, loans, forex] = await Promise.all([
+            supabase
+              .from("profiles")
+              .select("id", { count: "exact", head: true })
+              .eq("country", country.code),
+            supabase
+              .from("profiles")
+              .select("id", { count: "exact", head: true })
+              .eq("country", country.code)
+              .eq("account_status", "active"),
+            supabase
+              .from("loan_requests")
+              .select("id", { count: "exact", head: true })
+              .eq("country", country.code)
+              .eq("status", "active"),
+            (supabase as any)
+              .from("forex_requests")
+              .select("id", { count: "exact", head: true })
+              .eq("country", country.code)
+              .eq("status", "active"),
+          ]);
+          const error = users.error ?? activeUsers.error ?? loans.error ?? forex.error;
+          if (error) {
+            throw new Error(`Could not load activity for ${country.code}: ${error.message}`);
+          }
+          return {
+            code: country.code,
+            users: users.count ?? 0,
+            activeUsers: activeUsers.count ?? 0,
+            activeLoans: loans.count ?? 0,
+            activeForex: forex.count ?? 0,
+          };
+        })
+      ),
+      supabase.rpc("admin_market_revenue_summary"),
+    ]);
+
+    revenueSummaryError = revenueSummary.error
+      ? `Could not load market revenue: ${revenueSummary.error.message}. Apply sql/20261224140000_admin_market_revenue_summary.sql in Supabase.`
+      : null;
+    const revenueByCountry = new Map<string, {
+      revenue: number;
+      successfulTransactions: number;
+    }>(
+      (revenueSummary.data ?? []).map((row: {
+        country_code: string;
+        revenue_minor_units: number | string;
+        successful_transaction_count: number;
+      }) => [
+        row.country_code,
+        {
+          revenue: Number(row.revenue_minor_units),
+          successfulTransactions: Number(row.successful_transaction_count),
+        },
+      ] as [string, { revenue: number; successfulTransactions: number }])
     );
-    metricsByCountry = new Map(marketMetrics.map((metrics) => [metrics.code, metrics]));
+
+    metricsByCountry = new Map(
+      marketMetrics.map((metrics) => [
+        metrics.code,
+        {
+          ...metrics,
+          revenue: revenueByCountry.get(metrics.code)?.revenue ?? 0,
+          successfulTransactions:
+            revenueByCountry.get(metrics.code)?.successfulTransactions ?? 0,
+        },
+      ])
+    );
   }
 
   const tabs: { key: MarketsTab; label: string }[] = [
     { key: "status", label: `Market Status & Auth (${activeCountries.length} active)` },
-    { key: "pricing", label: "Subscription Pricing" },
-    { key: "monetisation", label: "Provider Monetisation" },
+    { key: "pricing", label: "Legacy Subscription Pricing" },
   ];
 
   return (
     <>
       <Header
-        title="Markets & Subscription Pricing"
-        description="Control market access, legacy subscription fees, and the separate Provider Plan, category activation, and Pro pricing."
+        title="Markets"
+        description="Control country login, registration, and market availability. Provider Plan and Pro pricing are managed under Categories."
       />
       <main className="flex-1 space-y-5 overflow-y-auto p-6">
         <div className="flex flex-wrap items-center gap-2 border-b border-paper-300 pb-3">
@@ -134,10 +182,35 @@ export default async function CountriesPage({
             countries={countries ?? []}
             initialPrices={prices}
           />
-        ) : activeTab === "monetisation" ? (
-          <ProviderMonetisationManager countries={countries ?? []} />
         ) : (
           <div className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <StatCard
+                label="Markets"
+                value={(countries ?? []).length}
+                icon={Globe2}
+              />
+              <StatCard
+                label="Total users"
+                value={[...metricsByCountry.values()].reduce((total, row) => total + row.users, 0)}
+                icon={Users}
+              />
+              <StatCard
+                label="Active users"
+                value={[...metricsByCountry.values()].reduce((total, row) => total + row.activeUsers, 0)}
+                icon={UserCheck}
+                tone="confirm"
+              />
+              <StatCard
+                label="Active requests"
+                value={[...metricsByCountry.values()].reduce(
+                  (total, row) => total + row.activeLoans + row.activeForex,
+                  0
+                )}
+                icon={Layers}
+              />
+            </div>
+
             <Card>
               <CardContent className="p-4 text-xs text-ink-700">
                 {activeCountries.length === 0 ? (
@@ -163,13 +236,22 @@ export default async function CountriesPage({
               </CardContent>
             </Card>
 
+            {revenueSummaryError && (
+              <p role="alert" className="rounded-md border border-clay-alert/30 bg-white p-3 text-xs text-clay-alert">
+                {revenueSummaryError}
+              </p>
+            )}
+
             <div className="rounded-md border border-paper-300 bg-paper-100">
               <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Market</TableHead>
                     <TableHead>Login &amp; App</TableHead>
-                    <TableHead>Activity</TableHead>
+                    <TableHead>Users</TableHead>
+                    <TableHead>Active requests</TableHead>
+                    <TableHead>Successful revenue</TableHead>
+                    <TableHead>Paid transactions</TableHead>
                     <TableHead>Quick Toggle</TableHead>
                     <TableHead className="text-right">Details</TableHead>
                   </TableRow>
@@ -197,7 +279,19 @@ export default async function CountriesPage({
                           </Badge>
                         </TableCell>
                         <TableCell className="text-xs text-ink-500">
-                          {metrics?.users ?? 0} accounts · {activeRequests} active requests
+                          <span className="font-medium text-ink-800">{metrics?.users ?? 0} total</span>
+                          <p>{metrics?.activeUsers ?? 0} active</p>
+                        </TableCell>
+                        <TableCell className="text-xs text-ink-500">
+                          {activeRequests}
+                        </TableCell>
+                        <TableCell className="text-xs font-medium text-ink-800">
+                          {revenueSummaryError
+                            ? "Unavailable"
+                            : formatAmount(metrics?.revenue ?? 0, c.currency_code)}
+                        </TableCell>
+                        <TableCell className="text-xs text-ink-500">
+                          {revenueSummaryError ? "—" : metrics?.successfulTransactions ?? 0}
                         </TableCell>
                         <TableCell>
                           <CountryToggles
