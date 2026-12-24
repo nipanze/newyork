@@ -28,7 +28,16 @@ type CategoryDetail = {
 type Country = {
   code: string;
   name: string;
+  currency_code: string;
   is_active: boolean;
+};
+
+type ActivationPrice = {
+  country_code: string;
+  currency_code: string;
+  activation_price_minor_units: number;
+  enabled: boolean;
+  updated_at: string;
 };
 
 type CountryOverride = {
@@ -49,11 +58,15 @@ export function CategoryDetailControl({
   category: initialCategory,
   countries,
   countryOverrides,
+  activationPrices: initialActivationPrices,
+  activationPricingError,
   capabilities: initialCapabilities,
 }: {
   category: CategoryDetail;
   countries: Country[];
   countryOverrides: CountryOverride[];
+  activationPrices: ActivationPrice[];
+  activationPricingError: string | null;
   capabilities: Capability[];
 }) {
   const router = useRouter();
@@ -66,9 +79,12 @@ export function CategoryDetailControl({
     return map;
   });
   const [capabilities, setCapabilities] = useState(initialCapabilities);
+  const [activationPrices, setActivationPrices] = useState(initialActivationPrices);
+  const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
+  const [priceEnabledDrafts, setPriceEnabledDrafts] = useState<Record<string, boolean>>({});
   const [loadingKey, setLoadingKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"settings" | "countries" | "capabilities">("settings");
+  const [activeTab, setActiveTab] = useState<"settings" | "countries" | "capabilities" | "pricing">("settings");
 
   async function saveCategory(key: string, body: Record<string, unknown>) {
     setLoadingKey(key);
@@ -129,6 +145,57 @@ export function CategoryDetailControl({
     router.refresh();
   }
 
+  async function saveActivationPrice(countryCode: string) {
+    const saved = activationPrices.find((price) => price.country_code === countryCode);
+    const amount = Number(priceDrafts[countryCode] ?? saved?.activation_price_minor_units ?? 0);
+    const enabled = priceEnabledDrafts[countryCode] ?? saved?.enabled ?? false;
+    if (!Number.isSafeInteger(amount) || amount < 0 || amount > 9_999_999_999_999) {
+      setError("Enter a non-negative whole-number activation price.");
+      return;
+    }
+    if (enabled && amount <= 0) {
+      setError("Set a price greater than zero before enabling category purchases.");
+      return;
+    }
+
+    setLoadingKey(`price:${countryCode}`);
+    setError(null);
+    try {
+      const response = await fetch(`/api/admin/settings/categories/${category.slug}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          activation_price_country_code: countryCode,
+          activation_price_minor_units: amount,
+          activation_price_enabled: enabled,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? "Could not save category activation price.");
+
+      const updated = result.data as ActivationPrice;
+      setActivationPrices((current) => [
+        ...current.filter((price) => price.country_code !== countryCode),
+        updated,
+      ]);
+      setPriceDrafts((current) => {
+        const next = { ...current };
+        delete next[countryCode];
+        return next;
+      });
+      setPriceEnabledDrafts((current) => {
+        const next = { ...current };
+        delete next[countryCode];
+        return next;
+      });
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save category activation price.");
+    } finally {
+      setLoadingKey(null);
+    }
+  }
+
   async function updateCapability(
     capSlug: string,
     body: { verification_policy?: string; is_active?: boolean }
@@ -176,6 +243,7 @@ export function CategoryDetailControl({
         {([
           ["settings", "Global settings"],
           ["countries", "Availability by country"],
+          ["pricing", "Activation pricing"],
           ["capabilities", `Services & capabilities (${capabilities.length})`],
         ] as const).map(([tab, label]) => (
           <button
@@ -307,6 +375,104 @@ export function CategoryDetailControl({
                     </TableCell>
                     <TableCell>
                       <Badge variant={enabled ? "confirm" : "neutral"}>{statusLabel}</Badge>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card> : null}
+
+      {activeTab === "pricing" ? <Card>
+        <CardHeader>
+          <CardTitle className="text-sm">One-time activation price by country</CardTitle>
+          <p className="text-xs text-ink-500">
+            Set this category’s own price in each market. These values do not change other categories in the same tier.
+          </p>
+        </CardHeader>
+        {activationPricingError && (
+          <CardContent className="border-t border-clay-alert/30 bg-clay-alert/5 p-4">
+            <p role="alert" className="text-xs text-clay-alert">
+              Category pricing is not available yet. Apply the per-category activation pricing SQL patch in Supabase, then reload this page. ({activationPricingError})
+            </p>
+          </CardContent>
+        )}
+        <CardContent className="p-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Country / Market</TableHead>
+                <TableHead>Activation price</TableHead>
+                <TableHead>Purchases</TableHead>
+                <TableHead>Updated</TableHead>
+                <TableHead />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {countries.map((country) => {
+                const saved = activationPrices.find((price) => price.country_code === country.code);
+                const amount = priceDrafts[country.code] ?? String(saved?.activation_price_minor_units ?? 0);
+                const enabled = priceEnabledDrafts[country.code] ?? saved?.enabled ?? false;
+                const saving = loadingKey === `price:${country.code}`;
+                const isDirty =
+                  amount !== String(saved?.activation_price_minor_units ?? 0) ||
+                  enabled !== (saved?.enabled ?? false);
+
+                return (
+                  <TableRow key={country.code}>
+                    <TableCell className="font-medium text-ink-900">
+                      {country.name} <span className="font-mono text-xs text-ink-500">({country.code})</span>
+                      <p className="text-[10px] text-ink-500">{country.currency_code}</p>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex max-w-sm items-center gap-2">
+                        <input
+                          aria-label={`${category.name} activation price in ${country.name}`}
+                          type="number"
+                          min="0"
+                          max="9999999999999"
+                          step="1"
+                          value={amount}
+                          onChange={(event) =>
+                            setPriceDrafts((current) => ({
+                              ...current,
+                              [country.code]: event.target.value,
+                            }))
+                          }
+                          className="h-8 w-full rounded-md border border-paper-300 bg-white px-2 text-xs text-ink-900"
+                        />
+                        <span className="shrink-0 text-[10px] text-ink-500">minor units</span>
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <label className="flex items-center gap-2 text-xs text-ink-700">
+                        <input
+                          type="checkbox"
+                          checked={enabled}
+                          disabled={loadingKey !== null}
+                          onChange={(event) =>
+                            setPriceEnabledDrafts((current) => ({
+                              ...current,
+                              [country.code]: event.target.checked,
+                            }))
+                          }
+                          className="accent-ink-800"
+                        />
+                        {enabled ? "Enabled" : "Disabled"}
+                      </label>
+                    </TableCell>
+                    <TableCell className="text-xs text-ink-500">
+                      {saved?.updated_at ? new Date(saved.updated_at).toLocaleDateString() : "Not configured"}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Button
+                        size="sm"
+                        disabled={!isDirty || loadingKey !== null || Boolean(activationPricingError)}
+                        onClick={() => void saveActivationPrice(country.code)}
+                      >
+                        {saving ? "Saving…" : "Save"}
+                      </Button>
                     </TableCell>
                   </TableRow>
                 );

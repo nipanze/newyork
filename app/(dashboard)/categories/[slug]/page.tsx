@@ -24,6 +24,7 @@ export default async function CategoryDetailPage({
     { data: category, error: categoryError },
     { data: countries, error: countriesError },
     { data: countryOverrides, error: overridesError },
+    { data: activationPrices, error: activationPricesError },
     { data: capabilities, error: capabilitiesError },
     loanCategoriesRes,
     loanPurposesRes,
@@ -34,10 +35,14 @@ export default async function CategoryDetailPage({
       .select("slug, name, icon, description, verification_tier, is_active, allowed_plans")
       .eq("slug", slug)
       .maybeSingle(),
-    supabase.from("countries").select("code, name, is_active").order("name"),
+    supabase.from("countries").select("code, name, currency_code, is_active").order("name"),
     (supabase as any)
       .from("need_category_country_settings")
       .select("country_code, is_enabled")
+      .eq("category_slug", slug),
+    (supabase as any)
+      .from("category_activation_prices_by_category")
+      .select("country_code, currency_code, activation_price_minor_units, enabled, updated_at")
       .eq("category_slug", slug),
     supabase
       .from("need_capabilities")
@@ -87,7 +92,7 @@ export default async function CategoryDetailPage({
         title={`${category.icon ? `${category.icon} ` : ""}${category.name}`}
         description={
           category.description ||
-          `Control global status, verification tier, plan access, per-country availability, and capabilities for ${category.slug}.`
+          `Control global status, verification tier, plan access, per-country availability and activation pricing, and capabilities for ${category.slug}.`
         }
       />
 
@@ -95,6 +100,8 @@ export default async function CategoryDetailPage({
         category={category as any}
         countries={countries ?? []}
         countryOverrides={countryOverrides ?? []}
+        activationPrices={activationPrices ?? []}
+        activationPricingError={activationPricesError?.message ?? null}
         capabilities={(capabilities ?? []) as any}
       />
 

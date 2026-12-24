@@ -7,15 +7,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import type { Country } from "@/lib/types";
 
-type ActivationPrice = {
-  country_code: string;
-  currency_code: string;
-  tier: "A" | "B" | "C";
-  activation_price_minor_units: number;
-  enabled: boolean;
-  updated_at: string;
-};
-
 type ProviderPlanOption = {
   country_code: string;
   currency_code: string;
@@ -37,7 +28,6 @@ type ProMembershipOption = {
 };
 
 type MonetisationSettings = {
-  activationPrices: ActivationPrice[];
   providerPlanOptions: ProviderPlanOption[];
   proMembershipOptions: ProMembershipOption[];
 };
@@ -54,7 +44,6 @@ const PRO_BENEFITS: { key: ProBenefitKey; label: string }[] = [
 ];
 
 const EMPTY_SETTINGS: MonetisationSettings = {
-  activationPrices: [],
   providerPlanOptions: [],
   proMembershipOptions: [],
 };
@@ -265,44 +254,6 @@ export function ProviderMonetisationManager({ countries }: { countries: Country[
             </CardHeader>
             <CardContent className="space-y-6 p-4">
               <section className="space-y-3">
-                <div>
-                  <h4 className="text-sm font-semibold text-ink-900">Category activation</h4>
-                  <p className="text-xs text-ink-500">One-time category unlock price by tier.</p>
-                </div>
-                <div className="grid gap-3 lg:grid-cols-3">
-                  {(["A", "B", "C"] as const).map((tier) => {
-                    const row = settings.activationPrices.find(
-                      (option) => option.country_code === country.code && option.tier === tier
-                    );
-                    const key = optionKey(country.code, "activation", tier);
-                    return (
-                      <PriceControl
-                        key={key}
-                        title={`Tier ${tier}`}
-                        price={getPriceDraft(key, row?.activation_price_minor_units ?? 0)}
-                        enabled={getEnabledDraft(key, row?.enabled ?? false)}
-                        saving={savingKey === key}
-                        message={message?.key === key ? message : null}
-                        onPriceChange={(value) => setPriceDraft(key, value)}
-                        onEnabledChange={(value) => setEnabledDraft(key, value)}
-                        onSave={() => saveOption(
-                          key,
-                          {
-                            kind: "activation",
-                            country_code: country.code,
-                            tier,
-                            price_minor_units: row?.activation_price_minor_units ?? 0,
-                            enabled: row?.enabled ?? false,
-                          },
-                          `Tier ${tier} activation price saved.`
-                        )}
-                      />
-                    );
-                  })}
-                </div>
-              </section>
-
-              <section className="space-y-3 border-t border-paper-200 pt-5">
                 <div>
                   <h4 className="text-sm font-semibold text-ink-900">Provider Plan</h4>
                   <p className="text-xs text-ink-500">All durations grant the same offer permission.</p>

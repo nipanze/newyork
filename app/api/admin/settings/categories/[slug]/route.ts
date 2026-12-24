@@ -27,8 +27,79 @@ export async function PATCH(
     allowed_plans?: unknown;
     country_code?: unknown;
     is_enabled?: unknown;
+    activation_price_country_code?: unknown;
+    activation_price_minor_units?: unknown;
+    activation_price_enabled?: unknown;
   };
   const supabaseAdmin = createAdminClient();
+
+  if (input.activation_price_country_code !== undefined) {
+    if (
+      typeof input.activation_price_country_code !== "string" ||
+      !/^[A-Za-z]{2}$/.test(input.activation_price_country_code) ||
+      !Number.isSafeInteger(input.activation_price_minor_units) ||
+      Number(input.activation_price_minor_units) < 0 ||
+      Number(input.activation_price_minor_units) > 9_999_999_999_999 ||
+      typeof input.activation_price_enabled !== "boolean" ||
+      input.country_code !== undefined ||
+      input.verification_tier !== undefined ||
+      input.is_active !== undefined ||
+      input.allowed_plans !== undefined
+    ) {
+      return NextResponse.json(
+        { error: "Activation price updates require a two-letter country code, non-negative whole-number price, and boolean enabled status." },
+        { status: 400 }
+      );
+    }
+    if (input.activation_price_enabled && Number(input.activation_price_minor_units) <= 0) {
+      return NextResponse.json(
+        { error: "An enabled category activation price must be greater than zero." },
+        { status: 400 }
+      );
+    }
+
+    const countryCode = input.activation_price_country_code.toUpperCase();
+    const { data: previous, error: previousError } = await supabaseAdmin
+      .from("category_activation_prices_by_category")
+      .select("*")
+      .eq("country_code", countryCode)
+      .eq("category_slug", slug)
+      .maybeSingle();
+    if (previousError) {
+      return NextResponse.json({ error: previousError.message }, { status: 500 });
+    }
+
+    const { data, error } = await admin.supabase.rpc(
+      "admin_set_category_activation_category_price",
+      {
+        p_admin_id: admin.user.id,
+        p_category_slug: slug,
+        p_country_code: countryCode,
+        p_price_minor_units: Number(input.activation_price_minor_units),
+        p_enabled: input.activation_price_enabled,
+      }
+    );
+    if (error) return rpcError(error);
+
+    const { error: auditError } = await supabaseAdmin.from("audit_logs").insert({
+      user_id: admin.user.id,
+      event_type: "admin_action",
+      entity_type: "category_activation_prices_by_category",
+      entity_id: `${countryCode}:${slug}`,
+      action: "update_category_activation_price",
+      old_values: previous,
+      new_values: {
+        country_code: countryCode,
+        category_slug: slug,
+        activation_price_minor_units: Number(input.activation_price_minor_units),
+        enabled: input.activation_price_enabled,
+      },
+    });
+    if (auditError) {
+      return NextResponse.json({ error: auditError.message }, { status: 500 });
+    }
+    return NextResponse.json({ success: true, data });
+  }
 
   if (input.country_code !== undefined) {
     if (

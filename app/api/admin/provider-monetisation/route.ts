@@ -3,7 +3,6 @@ import { requireAdmin } from "@/lib/supabase/require-admin";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 const MAX_PRICE = 9_999_999_999_999;
-const tiers = ["A", "B", "C"] as const;
 const durations = ["daily", "weekly", "monthly"] as const;
 const proBenefits = [
   "priority_visibility",
@@ -25,11 +24,8 @@ export async function GET() {
   if ("error" in admin) return admin.error;
 
   const supabaseAdmin = createAdminClient();
-  const [activationPrices, providerPlanOptions, proMembershipOptions] =
+  const [providerPlanOptions, proMembershipOptions] =
     await Promise.all([
-      supabaseAdmin
-        .from("category_activation_prices")
-        .select("country_code, currency_code, tier, activation_price_minor_units, enabled, updated_at"),
       supabaseAdmin
         .from("provider_plan_options")
         .select("country_code, currency_code, duration_type, duration_days, price_minor_units, enabled, updated_at"),
@@ -38,10 +34,7 @@ export async function GET() {
         .select("country_code, currency_code, duration_months, price_minor_units, enabled, benefits, updated_at"),
     ]);
 
-  const error =
-    activationPrices.error ??
-    providerPlanOptions.error ??
-    proMembershipOptions.error;
+  const error = providerPlanOptions.error ?? proMembershipOptions.error;
   if (error) {
     return NextResponse.json(
       { error: `Could not load monetisation settings: ${error.message}` },
@@ -50,7 +43,6 @@ export async function GET() {
   }
 
   return NextResponse.json({
-    activationPrices: activationPrices.data ?? [],
     providerPlanOptions: providerPlanOptions.data ?? [],
     proMembershipOptions: proMembershipOptions.data ?? [],
   });
@@ -117,27 +109,7 @@ export async function PATCH(request: Request) {
   let previous: Record<string, unknown> | null = null;
   let query;
 
-  if (value.kind === "activation") {
-    if (typeof value.tier !== "string" || !tiers.includes(value.tier as (typeof tiers)[number])) {
-      return NextResponse.json({ error: "Tier must be A, B, or C." }, { status: 400 });
-    }
-    entityType = "category_activation_prices";
-    entityKey = `${country.code}:${value.tier}`;
-    action = "update_category_activation_price";
-    rpcName = "admin_set_category_activation_price";
-    rpcArgs = {
-      p_country_code: country.code,
-      p_tier: value.tier,
-      p_price_minor_units: value.price_minor_units,
-      p_enabled: value.enabled,
-    };
-    query = supabaseAdmin
-      .from("category_activation_prices")
-      .select("*")
-      .eq("country_code", country.code)
-      .eq("tier", value.tier)
-      .maybeSingle();
-  } else if (value.kind === "provider_plan") {
+  if (value.kind === "provider_plan") {
     if (
       typeof value.duration_type !== "string" ||
       !durations.includes(value.duration_type as (typeof durations)[number])
