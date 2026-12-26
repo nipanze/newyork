@@ -1,271 +1,173 @@
 # Nipanze Admin Portal
 
-Control dashboard for the Nipanze non-custodial lending and forex marketplace.
+This repository is the Next.js and Supabase admin/control portal for the Nipanze platform.
 
-This repository is the **admin/control portal** for the client-facing Flutter app described in
-[README_Android.md](README_Android.md) and tracked in
-[BUILD_PLAN_android.md](BUILD_PLAN_android.md). The Android app is where users post loan or forex
-requests, browse the marketplace, make offers, complete KYC, and accept deals. This Next.js app is
-where Nipanze operators supervise that same platform: accounts, KYC, markets, pricing, listings,
-settings, transactions, and audit trails.
+Nipanze is a **need-first marketplace**:
 
-Nipanze does not hold funds, pool capital, issue loans, convert currency, or move money between
-users. The admin portal must preserve that boundary: it moderates the marketplace and controls
-platform configuration, but it is not a banking, lending, escrow, or bureau-de-change back office.
+```text
+Nipanze
+  -> Needs Marketplace
+  -> Category
+  -> Need Request
+  -> Eligible Provider Offer
+```
 
-## Platform Relationship
+Loans & Financing and Forex & Money Services are categories inside the unified marketplace:
 
-| Surface | Purpose | Primary users |
-|---|---|---|
-| Flutter Android app | Public marketplace for loan and forex requests/offers | Clients, borrowers, lenders, forex participants |
-| This Next.js portal | Internal control plane for marketplace operations | Admins, support, compliance, operations |
-| Supabase project | Shared auth, database, storage, RLS, and operational data | Both apps |
+- Loans & Financing: category ID `financial_services`
+- Forex & Money Services: category ID `forex_money_services`
+- All other categories: authoritative IDs from the Provider Services Catalog / `need_categories`
 
-The two apps share one account model, one Supabase project, and one database schema. Marketplace
-capability is controlled by `subscription_plan`; operational authority is controlled only by
-`profiles.is_admin = TRUE`.
+The specialized loan and Forex tables remain preserved for their business workflows. They are
+linked to the unified `needs_requests` parent record; they are not separate marketplace modules.
 
-The public subscription names are **Free**, **Provider**, and **Pro**. The database enum remains
-`free | lender | pro` for backward compatibility; dashboard selections and displays map the legacy
-`lender` value to **Provider**. Do not write a separate `provider` enum value or change the existing
-Provider entitlement checks and pricing.
+## Platform Surfaces
 
-## What This Portal Controls
+| Surface | Responsibility |
+|---|---|
+| Flutter app | User posting, marketplace discovery, provider offers, agreements and trust workflows |
+| This portal | Moderation, verification, category controls, country availability, subscription and audit operations |
+| Supabase | Shared auth, PostgreSQL data, storage, RLS and server-side authorization |
 
-- **Overview**: platform KPIs, recent listings, active market count, pending KYC count.
-- **Accounts**: user lookup, account status, country, subscription plan, admin access, and last sign-in.
-- **Providers**: provider directory with Individual and Business / Organization identities,
-  Company or Organization subtypes, private entity details, capability verification, active
-  subscription eligibility, activation status, suspension/restoration controls, and
-  activation/subscription history.
-- **Provider categories**: Tier A/B/C verification policy, global availability, per-country overrides,
-  and per-category plan access (all plans enabled by default).
-- **Verifications**: editable identity, phone, provider-verification, evidence, and expiry
-  requirements for the client app, plus review queues for capability evidence, subtype-aware
-  business registration and institutional legitimacy documents, and role qualifications.
-- **KYC review**: pending identity submissions, document viewing, approval, and rejection.
-- **Loans**: loan listing oversight, request detail, offer visibility, cancellation/restoration, and persistent review flags.
-- **Forex**: forex request oversight, cancellation/restoration, and persistent review flags.
-- **Marketers**: referral agents, campaigns, referral attribution, rewards, payouts, risk review,
-  and performance analytics for Nipanze-owned marketing rewards only.
-- **Markets & pricing**: country/login activation, independent Forex availability, currency
-  eligibility, category activation pricing, and subscription pricing by market.
-- **Settings**: global and per-country `system_settings` overrides, including removing an override
-  to restore its global default.
-- **Transactions**: Nipanze revenue records for subscriptions and future platform fees only.
-- **Audit logs**: read-only compliance and admin activity trail.
+Nipanze is non-custodial. The platform does not hold funds, issue loans, execute foreign exchange,
+provide escrow or move money between users.
 
-## Product Context
+## Admin Controls
 
-The Android planning files define Nipanze as one marketplace with two modules:
+- Unified Need request moderation and category filtering
+- Loans and Forex remain visible with category-specific details and preserved moderation records
+- Individual and organisation provider management
+- Provider category activation and evidence review
+- Capability, verification-tier and plan controls
+- Per-category, per-country availability
+- Category activation pricing and subscription pricing
+- Identity/KYC review
+- Accounts and audit logs
+- Markets and system settings
+- Marketer/referral operations
 
-- **Loans**: structured loan requests and lender offers.
-- **Forex**: peer-to-peer currency exchange requests and offers.
+The dashboard navigation uses **Requests**, **Categories**, **Providers**, **Verifications**,
+**Markets** and **Settings**. Legacy `/loans` and `/forex` URLs redirect into category-filtered
+Requests views.
 
-The launch market is Uganda, with expansion planned for Kenya, Tanzania, Rwanda, Nigeria, South
-Africa, and Egypt. Each market can be activated independently for lending and forex. This portal is
-the operational place where those switches and local subscription prices are managed.
+## Data Model
+
+Important shared and specialized structures:
+
+- `needs_requests`: unified parent request identity and shared listing information
+- `need_categories`: authoritative user-facing category hierarchy
+- `need_category_country_settings`: country/category availability
+- `loan_requests`: loan-specific details linked by `need_id`
+- `loan_offers`: loan-specific offer and agreement information
+- `forex_requests`: Forex-specific details linked by `need_id`
+- `forex_offers`: Forex-specific offer and agreement information
+- `need_offers`: shared Need offer records where applicable
+- `need_contact_reveals`: contact reveal records and restrictions
+- `provider_capabilities` / `provider_category_activations`: provider eligibility
+- `provider_capability_evidence`: category evidence and verification
+- `profiles`, `subscriptions`, `subscription_prices`: accounts and entitlements
+- `kyc_verifications`: identity verification
+
+The SQL in `sql/patch.sql` contains the existing unified Needs migration/trigger logic. It:
+
+- extends `needs_requests` with request type and moderation fields
+- removes the legacy guard excluding financial categories from Needs
+- links loan and Forex rows to unified parent records
+- synchronizes existing and newly created specialized records into the unified feed
+- preserves specialized data and relationships
+
+Apply the shared SQL migrations in timestamped order before deploying client or dashboard changes.
+Do not reset or overwrite production data. Preserve existing UUIDs, ownership, statuses, offers,
+agreements, audit records and RLS policies.
+
+## Provider Eligibility
+
+Provider Services is the source of truth for categories, capabilities and evidence. A provider
+must have the active, eligible capability for a category before making an offer. This requires
+server-side enforcement across subscription plan, activation allowance, verification, country
+availability and capability evidence.
+
+Free, Provider and Pro plans remain supported. The database may retain the legacy `lender` enum
+for backward compatibility and the dashboard maps it to Provider.
+
+## Verification and Security
+
+- Identity and provider verification remain category-specific.
+- Loans and Forex retain financial-category restrictions and evidence requirements.
+- RLS and server-side RPC checks are authorization; dashboard visibility is not authorization.
+- Contact reveal restrictions and transaction records remain unchanged.
+- Admin mutations use `requireAdmin()` and the service-role client only after authorization.
+- Audit important moderation and configuration actions.
 
 ## Tech Stack
 
-| Layer | Technology |
-|---|---|
-| Frontend | Next.js 14 App Router, React, TypeScript |
-| Styling | Tailwind CSS v4, local shadcn-style primitives in `components/ui` |
-| Icons | `lucide-react` |
-| Backend | Next.js Route Handlers |
-| Database/Auth | Supabase PostgreSQL + Supabase Auth |
-| Deployment target | Vercel or any Node-compatible Next.js host |
+- Next.js 14 App Router
+- React and TypeScript
+- Tailwind CSS
+- Supabase Auth and PostgreSQL
+- Vercel or any Node-compatible host
 
-## Getting Started
+## Local Development
 
 Requirements:
 
 - Node.js 18.18+
 - npm
-- A Supabase project with the Nipanze schema and seed/patch SQL applied
-- At least one account where `profiles.is_admin = TRUE`
-
-Install and run:
+- A Supabase project with the required migrations applied
 
 ```bash
 npm install
+cp .env.example .env.local # if an environment template is present
 npm run dev
 ```
 
-Open `http://localhost:3000`. Unauthenticated users are redirected to `/login`; authenticated
-non-admin users are rejected by the admin gate.
-
-## Environment Variables
-
-Create `.env.local` with:
-
-```bash
-NEXT_PUBLIC_SUPABASE_URL=...
-NEXT_PUBLIC_SUPABASE_ANON_KEY=...
-SUPABASE_SERVICE_ROLE_KEY=...
-```
-
-`NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` are used by browser/server Supabase
-clients for normal RLS-aware reads. `SUPABASE_SERVICE_ROLE_KEY` is server-only and is used for
-email lookup on admin-protected server pages and in admin API routes after `requireAdmin()` confirms
-the current user is an admin.
-
-## Access Control
-
-Admin access is enforced in three layers:
-
-1. `middleware.ts` refreshes the Supabase session and redirects unauthenticated users.
-2. `app/(dashboard)/layout.tsx` checks `profiles.is_admin` before rendering dashboard routes.
-3. Mutating routes under `app/api/admin/**` call `requireAdmin()` before using the service-role
-   Supabase client.
-
-There is no separate dashboard-user table. Admins are normal Nipanze accounts with
-`profiles.is_admin = TRUE`.
-
-Provider activation requires
-`sql/20261212015934_provider_activation_subscription_gating.sql` to be applied to the shared
-Supabase database. The dashboard separates verification approval from activation: evidence and
-company approval mark providers as verified or ready, while Provider/Pro subscription eligibility
-and server-side activation determine whether offers can be made. Administrators can suspend or
-restore individual capabilities through the Provider detail screen.
-
-The configurable point and offer-security changes also require:
-
-- `sql/20261212090000_provider_activation_points.sql`
-- `sql/20261212100000_secure_provider_offer_eligibility.sql`
-- `sql/20261212110000_provider_need_offer_precheck.sql`
-
-The dashboard exposes point allowances, tier costs, required plans, and category activation
-restrictions under Settings → Capability & Verification Policies.
-
-## Repo Structure
+Required environment variables:
 
 ```text
-app/
-  login/                     Admin login
-  auth/callback/             Supabase auth callback
-  (dashboard)/               Protected admin workspace
-    dashboard/                KPIs and recent marketplace activity
-    users/                    Account list and account detail
-    providers/                Provider directory and profile detail
-    verifications/            Provider evidence, company, and role review queues
-    kyc/                      Identity review queue and detail
-    loans/                    Loan listings and detail
-    forex/                    Forex listing oversight
-    countries/                Market activation and subscription pricing
-    settings/                 Global and per-market settings
-    transactions/             Platform revenue records
-    audit-logs/               Compliance/event trail
-  api/admin/                 Admin-only mutating route handlers
-components/                  Dashboard UI and action components
-lib/supabase/                Browser, server, middleware, admin, and guard clients
-lib/types.ts                 Hand-maintained Supabase type subset
-sql/                         Schema, seed, and feature patches
-sqlx/                        Extra SQL patch copies/working SQL
-README_Android.md            Client-facing Flutter product README
-BUILD_PLAN_android.md        Client app technical plan and stage log
+NEXT_PUBLIC_SUPABASE_URL
+NEXT_PUBLIC_SUPABASE_ANON_KEY
+SUPABASE_SERVICE_ROLE_KEY
 ```
 
-## Database Notes
+Open `http://localhost:3000`. Unauthenticated users are redirected to `/login`; non-admin accounts
+cannot access dashboard routes.
 
-The portal expects the same Supabase schema used by the Android app. Important tables include:
+## Repository Structure
 
-- `profiles`, `subscriptions`, `subscription_prices`
-- `countries`, `currencies`, `system_settings`
-- `loan_requests`, `loan_offers`
-- `forex_requests`, `forex_offers`
-- `kyc_verifications`
-- `provider_capabilities`, `provider_category_profiles`, `provider_identity_presentations`,
-  `provider_company_profiles`
-- `provider_company_verification_submissions`, `provider_capability_evidence`,
-  `provider_role_qualification_claims`
-- `referrals`, `referral_marketers`, `referral_campaigns`, `referral_rewards`,
-  `referral_payouts`, `referral_events`
-- `transactions`, `audit_logs`
+```text
+app/(dashboard)/   Protected admin pages
+app/api/admin/     Admin-only mutation routes
+components/        Shared dashboard and action components
+lib/admin/         Server-side admin helpers
+lib/supabase/      Browser, server and admin Supabase clients
+sql/               Timestamped migrations and merged schema/patch files
+```
 
-Some screens query newer tables defensively. For example, the Forex page displays a migration
-message if `forex_requests` is not present yet. The Marketer department displays a migration
-message until `sql/patch_marketer_department.sql` is applied. The base tables must already exist;
-apply the relevant SQL patches in `sql/` as stages are enabled. The full `sql/schema.sql` also
-contains the merged referral schema and demo data for fresh database setup.
+## Testing and Verification
 
-Provider detail and verification screens read `entity_subtype` and optional organization details
-from the shared `provider_company_profiles` table. Apply the provider entity subtype migration
-from the Android repository before deploying the client and admin updates; existing rows default
-to Company, and the admin continues to use the existing review workflow.
-
-Referral-code regeneration also requires applying `sql/patch_marketer_admin_ops.sql` after the
-Marketer department patch. This adds an atomic service-role-only database function to update both
-the marketer and profile referral codes together.
-
-Existing databases must also apply `sql/patch_admin_moderation.sql` to add persistent review flags
-to loan and forex requests. Fresh databases created from `sql/schema.sql` already include these
-columns.
-
-For existing deployments, apply `sql/patch_provider_role_qualification_admin_permissions.sql`
-after the role-qualification and audit tables exist. It grants the server-only role-review fallback
-only the claim columns and audit insertion it needs.
-
-Apply `sql/patch_category_market_control.sql` after the category, market, profile, subscription,
-verification, trust, and audit schemas exist. It adds category tiers, per-country availability,
-and per-category plan access for both user postings and provider services. All categories are
-enabled for all three plans (`free`, `lender`, `pro`) by default. It filters unavailable categories
-from public marketplace views and rejects new posts/offers/services when the category is disabled
-for the user's market or plan.
-Country-aware public category lists should call
-`get_public_need_categories(country_code)`. Authenticated direct reads are also scoped to the
-country saved on the user's profile. A separate mobile client should use this RPC when it needs
-to display categories for a selected market.
-
-## Demo Marketer Accounts
-
-Fresh databases built from `sql/schema.sql` include demo marketer accounts. They remain normal
-Nipanze users with extra marketer records attached to `profiles.id`. The additive
-`sql/patch_marketer_department.sql` creates the admin/referral tables on an existing base schema;
-it does not create test accounts.
-
-All seeded auth users use `Test1234!` unless you changed the seed:
-
-| Marketer | Email | Country | Code | Status |
-|---|---|---|---|---|
-| David Mukasa | `david.mukasa@gmail.com` | UG | `NIP-DAVID` | active |
-| James Okello | `james.okello@outlook.com` | UG | `NIP-JAMES` | active, risk review |
-| Wanjiru Kamau | `wanjiru.kamau@nipanze-ke.test` | KE | `NIP-WANJIRU` | active |
-| Test User | `test.user@gmail.com` | UG | `NIP-TESTUG` | new |
-
-## Admin Boundary
-
-Admin actions should remain limited to platform governance:
-
-- approving/rejecting KYC
-- suspending/reactivating accounts
-- granting/revoking admin access
-- managing referral marketers, campaigns, rewards, and payout workflow for Nipanze marketing
-  expenses
-- toggling market availability
-- managing subscription pricing and settings
-- reviewing listings, audit logs, and platform revenue records
-
-Admin actions must not create hidden custodial behavior. User-to-user lending, repayment,
-settlement, and currency exchange happen outside Nipanze after controlled contact reveal.
-Marketer rewards and payouts are Nipanze marketing expenses; they are not platform revenue and
-must never be mixed with P2P loan or forex settlement funds.
-
-## Scripts
+Run the focused static/build checks:
 
 ```bash
-npm run dev      # local development
-npm run build    # production build
-npm run start    # serve production build
-npm run lint     # lint command configured by package.json
+npm run lint
+npm run build
 ```
 
-## Current Alignment With Android Plan
+Before release, verify:
 
-This portal maps to Stage 5, **Admin & Compliance**, from
-[BUILD_PLAN_android.md](BUILD_PLAN_android.md). It also supports the active Stage 4.5 and Stage 4.7
-work by exposing market toggles, subscription pricing, settings, loan oversight, and forex oversight.
+1. Loan and Forex records appear in `/needs`.
+2. Category filters select `financial_services` and `forex_money_services`.
+3. Specialized loan and Forex details remain intact.
+4. General categories use the same request and offer flow.
+5. Country/category availability filters work.
+6. Eligible providers can offer; ineligible providers cannot.
+7. Verification and contact-reveal restrictions remain server-side enforced.
+8. Existing records, offers and agreements remain accessible.
+9. Legacy loan/Forex admin URLs redirect to unified Requests.
+10. No duplicate marketplace entries or posting flows remain.
 
-When the Android app adds or changes marketplace behavior, update this README and the dashboard
-screens so the admin portal remains the operational source of control for the same shared platform.
+## Outstanding Repository Boundary
+
+This repository is the admin implementation and documentation surface. Flutter posting,
+discovery, navigation and deep-link implementations must be changed in the Flutter repository
+where those files are maintained. Database changes must be applied explicitly to the shared
+Supabase project; this README does not deploy or rewrite production schema.

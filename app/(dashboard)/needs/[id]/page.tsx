@@ -140,22 +140,6 @@ export default async function NeedDetailPage({
           adminName={adminProfile?.full_name}
         />
         <div className="flex flex-wrap items-center gap-2">
-          {requestType === "loan" && (
-            <Link
-              href={`/loans/${need.request_id}`}
-              className="rounded-md border border-paper-300 bg-paper-50 px-3 py-1.5 text-xs font-medium text-ink-900 hover:bg-paper-100"
-            >
-              Open Loan offers &amp; agreements →
-            </Link>
-          )}
-          {requestType === "forex" && (
-            <Link
-              href={`/forex/${need.request_id}`}
-              className="rounded-md border border-paper-300 bg-paper-50 px-3 py-1.5 text-xs font-medium text-ink-900 hover:bg-paper-100"
-            >
-              Open Forex offers &amp; agreements →
-            </Link>
-          )}
           <NeedModerationActions needId={need.request_id} currentStatus={need.status} />
         </div>
       </div>

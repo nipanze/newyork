@@ -32,8 +32,7 @@ export default async function CountryDetailPage({
     { data: country, error: countryError },
     { count: activeCountriesCount, error: activeCountError },
     { count: usersCount, error: usersError },
-    { count: activeLoansCount, error: loansError },
-    { count: activeForexCount, error: forexError },
+    { count: activeNeedsCount, error: needsError },
     { data: priceRows, error: pricesError },
     { data: categories, error: categoriesError },
     { data: categoryOverrides, error: overridesError },
@@ -51,14 +50,9 @@ export default async function CountryDetailPage({
       .from("profiles")
       .select("id", { count: "exact", head: true })
       .eq("country", countryCode),
-    supabase
-      .from("loan_requests")
-      .select("id", { count: "exact", head: true })
-      .eq("country", countryCode)
-      .eq("status", "active"),
     (supabase as any)
-      .from("forex_requests")
-      .select("id", { count: "exact", head: true })
+      .from("needs_requests")
+      .select("request_id", { count: "exact", head: true })
       .eq("country", countryCode)
       .eq("status", "active"),
     supabase
@@ -80,8 +74,7 @@ export default async function CountryDetailPage({
   if (!country) notFound();
   if (activeCountError) throw new Error(`Could not count active markets: ${activeCountError.message}`);
   if (usersError) throw new Error(`Could not load accounts: ${usersError.message}`);
-  if (loansError) throw new Error(`Could not load loans: ${loansError.message}`);
-  if (forexError) throw new Error(`Could not load forex requests: ${forexError.message}`);
+  if (needsError) throw new Error(`Could not load active Needs requests: ${needsError.message}`);
   if (pricesError) throw new Error(`Could not load subscription pricing: ${pricesError.message}`);
   if (categoriesError) throw new Error(`Could not load categories: ${categoriesError.message}`);
   if (overridesError) throw new Error(`Could not load category overrides: ${overridesError.message}`);
@@ -117,7 +110,7 @@ export default async function CountryDetailPage({
           <CardContent className="p-4">
             <p className="text-xs text-ink-500">Active Requests</p>
             <p className="mt-1 text-xl font-semibold text-ink-900">
-              {(activeLoansCount ?? 0) + (activeForexCount ?? 0)}
+              {activeNeedsCount ?? 0}
             </p>
           </CardContent>
         </Card>

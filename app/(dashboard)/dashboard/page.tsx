@@ -244,13 +244,13 @@ export default async function DashboardOverviewPage({
             { name: "country", label: "Country", type: "select", options: countryOptions },
             {
               name: "module",
-              label: "Module",
+              label: "Category",
               type: "select",
               options: [
-                { label: "All modules", value: "" },
+                { label: "All categories", value: "" },
                 { label: "Loans", value: "loans" },
                 { label: "Forex", value: "forex" },
-                { label: "Needs & Providers", value: "needs" },
+                { label: "General Needs", value: "needs" },
               ],
             },
             { name: "from", label: "From", type: "date" },
@@ -262,7 +262,7 @@ export default async function DashboardOverviewPage({
           <StatCard label="Total accounts" value={userCount ?? 0} icon={Users} href={`/users?${buildQueryString(params, { page: 1 })}`} />
           <StatCard label="Active accounts" value={activeUserCount ?? 0} icon={BadgeCheck} tone="confirm" href={`/users?${buildQueryString(params, { accountStatus: "active", page: 1 })}`} />
           <StatCard label="Suspended accounts" value={suspendedUserCount ?? 0} icon={UserX} tone={suspendedUserCount ? "alert" : "neutral"} href={`/users?${buildQueryString(params, { accountStatus: "suspended", page: 1 })}`} />
-          {showLoans ? <StatCard label="Active loan listings" value={activeLoanCount ?? 0} icon={HandCoins} href={`/loans?${buildQueryString(params, { status: "active", page: 1 })}`} /> : null}
+          {showLoans ? <StatCard label="Active loan requests" value={activeLoanCount ?? 0} icon={HandCoins} href={`/needs?${buildQueryString(params, { category: "financial_services", status: "active", page: 1 })}`} /> : null}
           <StatCard
             label="KYC pending review"
             value={pendingKycCount ?? 0}
@@ -272,7 +272,7 @@ export default async function DashboardOverviewPage({
             href={`/kyc?${buildQueryString(params, { status: "pending", page: 1 })}`}
           />
           <StatCard label="KYC approved" value={approvedKycCount ?? 0} icon={ShieldCheck} tone="confirm" href={`/kyc?${buildQueryString(params, { status: "approved", page: 1 })}`} />
-          {showForex ? <StatCard label="Active forex requests" value={forexRequests.count} icon={ArrowLeftRight} href={`/forex?${buildQueryString(params, { status: "active", page: 1 })}`} /> : null}
+          {showForex ? <StatCard label="Active Forex requests" value={forexRequests.count} icon={ArrowLeftRight} href={`/needs?${buildQueryString(params, { category: "forex_money_services", status: "active", page: 1 })}`} /> : null}
           {showNeeds ? <StatCard label="Active needs requests" value={activeNeedsCount ?? 0} icon={Layers} tone="confirm" href={`/needs?${buildQueryString(params, { status: "active", page: 1 })}`} /> : null}
           {showNeeds ? (
             <StatCard
@@ -330,8 +330,9 @@ export default async function DashboardOverviewPage({
             <CardContent className="flex flex-wrap gap-2 pt-0">
               <QuickLink href={`/users?${buildQueryString(params, { page: 1 })}`}>Accounts</QuickLink>
               <QuickLink href={`/kyc?${buildQueryString(params, { status: "pending", page: 1 })}`}>Pending KYC</QuickLink>
-              <QuickLink href={`/loans?${buildQueryString(params, { status: "active", page: 1 })}`}>Active Loans</QuickLink>
-              <QuickLink href={`/forex?${buildQueryString(params, { status: "active", page: 1 })}`}>Active Forex</QuickLink>
+              <QuickLink href={`/needs?${buildQueryString(params, { category: "financial_services", status: "active", page: 1 })}`}>Loan Requests</QuickLink>
+              <QuickLink href={`/needs?${buildQueryString(params, { category: "forex_money_services", status: "active", page: 1 })}`}>Forex Requests</QuickLink>
+              <QuickLink href={`/needs?${buildQueryString(params, { status: "active", page: 1 })}`}>All Active Requests</QuickLink>
               <QuickLink href="/marketers">Marketer Department</QuickLink>
               <QuickLink href="/countries">Markets & Pricing</QuickLink>
               <QuickLink href="/audit-logs">Audit Logs</QuickLink>
@@ -381,10 +382,10 @@ export default async function DashboardOverviewPage({
 
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           {showLoans ? (
-            <QueueCard title="Recent loan listings" href={`/loans?${buildQueryString(params, { page: 1 })}`}>
+            <QueueCard title="Recent loan listings" href={`/needs?${buildQueryString(params, { category: "financial_services", page: 1 })}`}>
               {recentLoans?.length ? (
                 recentLoans.map((loan) => (
-                  <RowLink key={loan.id} href={`/loans/${loan.id}`}>
+                  <RowLink key={loan.id} href={`/needs/${loan.id}`}>
                     <div>
                       <p className="text-sm font-medium text-ink-900">{loan.title}</p>
                       <p className="text-xs text-ink-500">
@@ -406,10 +407,10 @@ export default async function DashboardOverviewPage({
           ) : null}
 
           {showForex ? (
-            <QueueCard title="Recent forex requests" href={`/forex?${buildQueryString(params, { page: 1 })}`}>
+            <QueueCard title="Recent forex requests" href={`/needs?${buildQueryString(params, { category: "forex_money_services", page: 1 })}`}>
               {forexRequests.data.length ? (
                 forexRequests.data.map((req: any) => (
-                  <RowLink key={req.id} href={`/forex/${req.id}`}>
+                  <RowLink key={req.id} href={`/needs/${req.id}`}>
                     <div>
                       <p className="text-sm font-medium text-ink-900">
                         {req.currency_held ?? req.from_currency ?? "?"} to {req.currency_needed ?? req.to_currency ?? "?"}

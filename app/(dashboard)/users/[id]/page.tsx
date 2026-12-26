@@ -152,15 +152,15 @@ export default async function UserDetailPage({ params }: { params: Promise<{ id:
             <CardHeader>
               <CardTitle className="flex items-center justify-between gap-3">
                 Recent loan requests
-                <Link href={`/loans?borrower=${id}`} className="text-xs font-medium text-ink-700 hover:underline">
-                  View loan activity
+                <Link href={`/needs?category=financial_services&query=${encodeURIComponent(id)}`} className="text-xs font-medium text-ink-700 hover:underline">
+                  View loan category activity
                 </Link>
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-2 pt-0">
               {loans?.length ? (
                 loans.map((loan) => (
-                  <ActivityRow key={loan.id} href={`/loans/${loan.id}`}>
+                  <ActivityRow key={loan.id} href={`/needs/${loan.id}`}>
                     <span className="font-medium text-ink-900">{loan.title}</span>
                     <span className="font-tabular text-ink-700">
                       {formatAmount(loan.requested_amount, undefined)}
@@ -178,15 +178,15 @@ export default async function UserDetailPage({ params }: { params: Promise<{ id:
             <CardHeader>
               <CardTitle className="flex items-center justify-between gap-3">
                 Recent forex requests
-                <Link href={`/forex?requester=${id}`} className="text-xs font-medium text-ink-700 hover:underline">
-                  View forex activity
+                <Link href={`/needs?category=forex_money_services&query=${encodeURIComponent(id)}`} className="text-xs font-medium text-ink-700 hover:underline">
+                  View Forex category activity
                 </Link>
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-2 pt-0">
               {forexRequests.length ? (
                 forexRequests.map((request: any) => (
-                  <ActivityRow key={request.id} href={`/forex/${request.id}`}>
+                  <ActivityRow key={request.id} href={`/needs/${request.id}`}>
                     <span className="font-medium text-ink-900">
                       {request.currency_held ?? request.from_currency ?? "?"} to{" "}
                       {request.currency_needed ?? request.to_currency ?? "?"}
@@ -211,7 +211,7 @@ export default async function UserDetailPage({ params }: { params: Promise<{ id:
             </CardHeader>
             <CardContent className="space-y-2 pt-0">
               {loanOffers?.map((offer) => (
-                <ActivityRow key={offer.id} href={`/loans/${offer.request_id}`}>
+                <ActivityRow key={offer.id} href={`/needs/${offer.request_id}`}>
                   <span className="font-medium text-ink-900">Loan offer</span>
                   <span className="font-tabular text-ink-700">
                     {formatAmount(offer.offer_amount, undefined)} @ {offer.interest_rate_pct}%
@@ -220,7 +220,7 @@ export default async function UserDetailPage({ params }: { params: Promise<{ id:
                 </ActivityRow>
               ))}
               {forexOffers.map((offer: any) => (
-                <ActivityRow key={offer.id} href={`/forex/${offer.request_id}`}>
+                <ActivityRow key={offer.id} href={`/needs/${offer.request_id}`}>
                   <span className="font-medium text-ink-900">Forex offer</span>
                   <span className="font-tabular text-ink-700">
                     {formatAmount(offer.amount_available ?? offer.offered_amount, undefined)}
