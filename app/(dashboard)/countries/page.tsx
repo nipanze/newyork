@@ -23,7 +23,7 @@ export default async function CountriesPage() {
 
   const { data: countries, error: countriesError } = await supabase
     .from("countries")
-    .select("code, name, currency_code, phone_prefix, is_active")
+    .select("code, name, currency_code, phone_prefix, is_active, forex_enabled")
     .order("is_active", { ascending: false })
     .order("code");
   if (countriesError) throw new Error(`Could not load markets: ${countriesError.message}`);
@@ -178,6 +178,7 @@ export default async function CountriesPage() {
                   <TableRow>
                     <TableHead>Market</TableHead>
                     <TableHead>Login &amp; App</TableHead>
+                    <TableHead>Forex</TableHead>
                     <TableHead>Users</TableHead>
                     <TableHead>Active requests</TableHead>
                     <TableHead>All-time successful revenue</TableHead>
@@ -207,6 +208,11 @@ export default async function CountriesPage() {
                             {c.is_active ? "Active" : "Inactive"}
                           </Badge>
                         </TableCell>
+                        <TableCell>
+                          <Badge variant={c.forex_enabled ? "confirm" : "neutral"}>
+                            {c.forex_enabled ? "Enabled" : "Disabled"}
+                          </Badge>
+                        </TableCell>
                         <TableCell className="text-xs text-ink-500">
                           <span className="font-medium text-ink-800">{metrics?.users ?? 0} total</span>
                           <p>{metrics?.activeUsers ?? 0} active</p>
@@ -226,6 +232,7 @@ export default async function CountriesPage() {
                           <CountryToggles
                             code={c.code}
                             isActive={c.is_active}
+                            forexEnabled={c.forex_enabled}
                             isLastActive={c.is_active && activeCountries.length <= 1}
                           />
                         </TableCell>

@@ -40,15 +40,18 @@ Provider entitlement checks and pricing.
   activation/subscription history.
 - **Provider categories**: Tier A/B/C verification policy, global availability, per-country overrides,
   and per-category plan access (all plans enabled by default).
-- **Verifications**: review queues for capability evidence, subtype-aware business registration
-  and institutional legitimacy documents, and role qualifications.
+- **Verifications**: editable identity, phone, provider-verification, evidence, and expiry
+  requirements for the client app, plus review queues for capability evidence, subtype-aware
+  business registration and institutional legitimacy documents, and role qualifications.
 - **KYC review**: pending identity submissions, document viewing, approval, and rejection.
 - **Loans**: loan listing oversight, request detail, offer visibility, cancellation/restoration, and persistent review flags.
 - **Forex**: forex request oversight, cancellation/restoration, and persistent review flags.
 - **Marketers**: referral agents, campaigns, referral attribution, rewards, payouts, risk review,
   and performance analytics for Nipanze-owned marketing rewards only.
-- **Markets & pricing**: country activation, forex enablement, and subscription pricing by market.
-- **Settings**: global and per-country `system_settings` overrides.
+- **Markets & pricing**: country/login activation, independent Forex availability, currency
+  eligibility, category activation pricing, and subscription pricing by market.
+- **Settings**: global and per-country `system_settings` overrides, including removing an override
+  to restore its global default.
 - **Transactions**: Nipanze revenue records for subscriptions and future platform fees only.
 - **Audit logs**: read-only compliance and admin activity trail.
 

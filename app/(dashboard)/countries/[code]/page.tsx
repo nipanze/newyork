@@ -40,7 +40,7 @@ export default async function CountryDetailPage({
   ] = await Promise.all([
     supabase
       .from("countries")
-      .select("code, name, currency_code, phone_prefix, is_active")
+      .select("code, name, currency_code, phone_prefix, is_active, forex_enabled")
       .eq("code", countryCode)
       .maybeSingle(),
     supabase

@@ -58,3 +58,41 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   if (auditError) return NextResponse.json({ error: auditError.message }, { status: 500 });
   return NextResponse.json({ ok: true });
 }
+
+export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const admin = await requireAdmin();
+  if ("error" in admin) return admin.error;
+
+  const { id } = await params;
+  const supabaseAdmin = createAdminClient();
+  const { data: current, error: readError } = await supabaseAdmin
+    .from("system_settings")
+    .select("setting_id, setting_key, country, setting_value")
+    .eq("setting_id", id)
+    .maybeSingle();
+
+  if (readError) return NextResponse.json({ error: readError.message }, { status: 500 });
+  if (!current) return NextResponse.json({ error: "Setting not found." }, { status: 404 });
+  if (current.country === null) {
+    return NextResponse.json({ error: "Global settings cannot be removed here." }, { status: 400 });
+  }
+
+  const { error: deleteError } = await supabaseAdmin
+    .from("system_settings")
+    .delete()
+    .eq("setting_id", id);
+  if (deleteError) return NextResponse.json({ error: deleteError.message }, { status: 500 });
+
+  const { error: auditError } = await supabaseAdmin.from("audit_logs").insert({
+    user_id: admin.user.id,
+    event_type: "admin_action",
+    entity_type: "system_settings",
+    entity_id: id,
+    action: "dashboard_remove_setting_override",
+    old_values: current,
+    new_values: { setting_key: current.setting_key, country: current.country, uses_global_default: true },
+  });
+
+  if (auditError) return NextResponse.json({ error: auditError.message }, { status: 500 });
+  return NextResponse.json({ ok: true });
+}

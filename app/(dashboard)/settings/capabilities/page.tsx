@@ -7,6 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { CapabilityPolicyEditor } from "@/components/capability-policy-editor";
 import { ProviderActivationPolicyEditor } from "@/components/provider-activation-policy-editor";
 import { ProviderCategoryRestrictionEditor } from "@/components/provider-category-restriction-editor";
+import { VerificationRequirementEditor } from "@/components/verification-requirement-editor";
 import { SlidersHorizontal, ArrowLeft, ShieldCheck } from "lucide-react";
 
 export const dynamic = "force-dynamic";
@@ -195,7 +196,7 @@ export default async function CapabilitiesSettingsPage() {
             <TableBody>
               {!capabilities?.length ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="py-6 text-center text-xs text-ink-500">
+                  <TableCell colSpan={7} className="py-6 text-center text-xs text-ink-500">
                     No capabilities catalog found.
                   </TableCell>
                 </TableRow>
@@ -263,6 +264,7 @@ export default async function CapabilitiesSettingsPage() {
                   <TableHead>Required Evidence Keys</TableHead>
                   <TableHead>Expiry (Days)</TableHead>
                   <TableHead>Active</TableHead>
+                  <TableHead>Client Controls</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -287,6 +289,9 @@ export default async function CapabilitiesSettingsPage() {
                       <Badge variant={req.is_active ? "confirm" : "neutral"}>
                         {req.is_active ? "Active" : "Inactive"}
                       </Badge>
+                    </TableCell>
+                    <TableCell>
+                      <VerificationRequirementEditor requirement={req} />
                     </TableCell>
                   </TableRow>
                 ))}

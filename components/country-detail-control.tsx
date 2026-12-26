@@ -24,6 +24,7 @@ type CountryDetail = {
   currency_code: string;
   phone_prefix: string;
   is_active: boolean;
+  forex_enabled: boolean;
 };
 
 type CategoryRow = {
@@ -88,6 +89,29 @@ export function CountryDetailControl({
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update market.");
+    } finally {
+      setLoadingKey(null);
+    }
+  }
+
+  async function toggleForexEnabled() {
+    const nextValue = !country.forex_enabled;
+    setLoadingKey("forex_enabled");
+    setError(null);
+    setNotice(null);
+    try {
+      const response = await fetch(`/api/admin/countries/${country.code}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ forex_enabled: nextValue }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? "Could not update Forex availability.");
+      setCountry((prev) => ({ ...prev, forex_enabled: nextValue }));
+      setNotice(`Forex ${nextValue ? "enabled" : "disabled"} for ${country.name}.`);
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update Forex availability.");
     } finally {
       setLoadingKey(null);
     }
@@ -218,6 +242,31 @@ export function CountryDetailControl({
             </Link>
             ) is controlled in the table below.
           </p>
+          <div className="flex flex-wrap items-center gap-3 border-t border-paper-200 pt-3">
+            <p className="text-xs font-medium text-ink-500">Forex marketplace availability</p>
+            <Badge variant={country.forex_enabled ? "confirm" : "neutral"}>
+              {country.forex_enabled ? "Enabled" : "Disabled"}
+            </Badge>
+            <Button
+              size="sm"
+              variant={country.forex_enabled ? "outline" : "confirm"}
+              disabled={loadingKey !== null}
+              onClick={toggleForexEnabled}
+            >
+              {loadingKey === "forex_enabled"
+                ? "Saving…"
+                : country.forex_enabled
+                  ? "Disable Forex"
+                  : "Enable Forex"}
+            </Button>
+            <p className="w-full text-xs text-ink-500">
+              This market-wide switch is separate from the enabled trading currencies in{" "}
+              <Link href="/categories" className="text-ink-800 underline hover:text-ink-900">
+                Categories
+              </Link>
+              .
+            </p>
+          </div>
         </CardContent>
       </Card>
 

@@ -31,6 +31,21 @@ export function SettingRow({
   const dirty = draft !== (value ?? "");
   const validationError = validateSettingValue(settingType, draft);
 
+  async function removeOverride() {
+    setSaving(true);
+    setMessage(null);
+    try {
+      const response = await fetch(`/api/admin/settings/${id}`, { method: "DELETE" });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error ?? "Could not remove market override.");
+      router.refresh();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not remove market override.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function save() {
     if (validationError) {
       setMessage(validationError);
@@ -94,6 +109,17 @@ export function SettingRow({
           <Button size="sm" disabled={!dirty || saving || !!validationError} onClick={save}>
             {saving ? "Saving…" : "Save"}
           </Button>
+          {country ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={saving}
+              onClick={removeOverride}
+              title="Remove this market override and use the global default."
+            >
+              Remove override
+            </Button>
+          ) : null}
         </div>
         {message || (dirty ? validationError : null) ? (
           <p className="text-xs text-clay-alert">{message ?? validationError}</p>
