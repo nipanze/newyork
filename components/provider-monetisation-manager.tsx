@@ -34,13 +34,11 @@ type MonetisationSettings = {
 
 type ProBenefitKey =
   | "priority_visibility"
-  | "enhanced_tools"
-  | "additional_activation_points";
+  | "enhanced_tools";
 
 const PRO_BENEFITS: { key: ProBenefitKey; label: string }[] = [
   { key: "priority_visibility", label: "Priority visibility" },
   { key: "enhanced_tools", label: "Enhanced provider tools" },
-  { key: "additional_activation_points", label: "Additional activation points" },
 ];
 
 const EMPTY_SETTINGS: MonetisationSettings = {
@@ -167,7 +165,6 @@ export function ProviderMonetisationManager({ countries }: { countries: Country[
       benefitDrafts[countryCode] ?? {
         priority_visibility: Boolean(saved?.priority_visibility),
         enhanced_tools: Boolean(saved?.enhanced_tools),
-        additional_activation_points: Boolean(saved?.additional_activation_points),
       }
     );
   }

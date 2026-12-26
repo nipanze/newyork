@@ -1205,6 +1205,41 @@ grant select on public.capability_roles, public.role_kinds, public.role_qualific
 
 commit;
 
+-- Optional setup-draft parameter used by the confirmed identity switch client.
+-- The existing four-argument switch RPC performs the identity change and
+-- activation/verification checks. The setup payload is consumed only after
+-- explicit confirmation and never by preview/draft reads.
+create or replace function public.switch_provider_identity(
+  p_category_slug text,
+  p_to_identity text,
+  p_presentation jsonb,
+  p_confirm boolean,
+  p_setup_draft jsonb default '{}'::jsonb
+) returns jsonb
+language plpgsql
+security definer
+set search_path = public, private, pg_temp
+as $$
+begin
+  if p_confirm is distinct from true then
+    raise exception 'Explicit confirmation is required to switch provider identity.'
+      using errcode = 'P0216';
+  end if;
+
+  return public.switch_provider_identity(
+    p_category_slug,
+    p_to_identity,
+    coalesce(p_presentation, '{}'::jsonb),
+    true
+  );
+end;
+$$;
+
+revoke all on function public.switch_provider_identity(text,text,jsonb,boolean,jsonb)
+  from public, anon;
+grant execute on function public.switch_provider_identity(text,text,jsonb,boolean,jsonb)
+  to authenticated;
+
 -- Refresh PostgREST's cached table/view columns after the catalog DDL.
 notify pgrst, 'reload schema';
 
@@ -16644,7 +16679,7 @@ $$;
 -- BEGIN MERGED FILE: 20261217170000_provider_service_registration_drafts.sql
 -- ============================================================================
 
--- Store private, temporary provider company-registration drafts.
+-- Store private, temporary provider registration drafts by identity.
 begin;
 
 create schema if not exists private;
@@ -16652,6 +16687,8 @@ create schema if not exists private;
 create table if not exists public.provider_service_registration_drafts (
   user_id uuid not null references auth.users(id) on delete cascade,
   category_slug text not null,
+  identity_type text not null default 'company'
+    check (identity_type in ('individual', 'company')),
   draft jsonb not null check (
     jsonb_typeof(draft) = 'object'
     and pg_column_size(draft) <= 65536
@@ -16659,8 +16696,21 @@ create table if not exists public.provider_service_registration_drafts (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   expires_at timestamptz not null default (now() + interval '7 days'),
-  primary key (user_id, category_slug)
+  primary key (user_id, category_slug, identity_type)
 );
+
+alter table public.provider_service_registration_drafts
+  add column if not exists identity_type text not null default 'company';
+alter table public.provider_service_registration_drafts
+  drop constraint if exists provider_service_registration_drafts_pkey;
+alter table public.provider_service_registration_drafts
+  add constraint provider_service_registration_drafts_pkey
+  primary key (user_id, category_slug, identity_type);
+alter table public.provider_service_registration_drafts
+  drop constraint if exists provider_service_registration_drafts_identity_type_check;
+alter table public.provider_service_registration_drafts
+  add constraint provider_service_registration_drafts_identity_type_check
+  check (identity_type in ('individual', 'company'));
 
 create index if not exists provider_service_registration_drafts_expires_at_idx
   on public.provider_service_registration_drafts (expires_at);
@@ -16669,21 +16719,27 @@ alter table public.provider_service_registration_drafts enable row level securit
 
 drop policy if exists "company registration drafts: owner read"
   on public.provider_service_registration_drafts;
-create policy "company registration drafts: owner read"
+drop policy if exists "provider registration drafts: owner read"
+  on public.provider_service_registration_drafts;
+create policy "provider registration drafts: owner read"
   on public.provider_service_registration_drafts
   for select to authenticated
   using (user_id = auth.uid() and expires_at > now());
 
 drop policy if exists "company registration drafts: owner insert"
   on public.provider_service_registration_drafts;
-create policy "company registration drafts: owner insert"
+drop policy if exists "provider registration drafts: owner insert"
+  on public.provider_service_registration_drafts;
+create policy "provider registration drafts: owner insert"
   on public.provider_service_registration_drafts
   for insert to authenticated
   with check (user_id = auth.uid());
 
 drop policy if exists "company registration drafts: owner update"
   on public.provider_service_registration_drafts;
-create policy "company registration drafts: owner update"
+drop policy if exists "provider registration drafts: owner update"
+  on public.provider_service_registration_drafts;
+create policy "provider registration drafts: owner update"
   on public.provider_service_registration_drafts
   for update to authenticated
   using (user_id = auth.uid())
@@ -16691,7 +16747,9 @@ create policy "company registration drafts: owner update"
 
 drop policy if exists "company registration drafts: owner delete"
   on public.provider_service_registration_drafts;
-create policy "company registration drafts: owner delete"
+drop policy if exists "provider registration drafts: owner delete"
+  on public.provider_service_registration_drafts;
+create policy "provider registration drafts: owner delete"
   on public.provider_service_registration_drafts
   for delete to authenticated
   using (user_id = auth.uid());
@@ -16711,10 +16769,16 @@ begin
       using errcode = '42501';
   end if;
 
+  if new.identity_type not in ('individual', 'company') then
+    raise exception 'Provider registration draft identity is invalid.'
+      using errcode = '22023';
+  end if;
+
   if tg_op = 'UPDATE' then
     if new.user_id is distinct from old.user_id
-       or new.category_slug is distinct from old.category_slug then
-      raise exception 'Provider registration draft ownership and category cannot change.'
+       or new.category_slug is distinct from old.category_slug
+       or new.identity_type is distinct from old.identity_type then
+      raise exception 'Provider registration draft ownership, category, and identity cannot change.'
         using errcode = '42501';
     end if;
     new.created_at := old.created_at;

@@ -24,7 +24,6 @@ export default async function CategoryDetailPage({
     { data: category, error: categoryError },
     { data: countries, error: countriesError },
     { data: countryOverrides, error: overridesError },
-    { data: activationPrices, error: activationPricesError },
     { data: capabilities, error: capabilitiesError },
     loanCategoriesRes,
     loanPurposesRes,
@@ -39,10 +38,6 @@ export default async function CategoryDetailPage({
     (supabase as any)
       .from("need_category_country_settings")
       .select("country_code, is_enabled")
-      .eq("category_slug", slug),
-    (supabase as any)
-      .from("category_activation_prices_by_category")
-      .select("country_code, currency_code, activation_price_minor_units, enabled, updated_at")
       .eq("category_slug", slug),
     supabase
       .from("need_capabilities")
@@ -100,8 +95,6 @@ export default async function CategoryDetailPage({
         category={category as any}
         countries={countries ?? []}
         countryOverrides={countryOverrides ?? []}
-        activationPrices={activationPrices ?? []}
-        activationPricingError={activationPricesError?.message ?? null}
         capabilities={(capabilities ?? []) as any}
       />
 

@@ -12,6 +12,23 @@ export function formatAmount(amount: number | null | undefined, currencyCode: st
   return currencyCode ? `${currencyCode} ${formatted}` : formatted;
 }
 
+export function formatTransactionAmount(
+  amountMinorUnits: number | null | undefined,
+  currencyCode: string | null | undefined,
+  currencySymbol?: string | null
+) {
+  if (amountMinorUnits === null || amountMinorUnits === undefined) return "—";
+  const code = currencyCode?.toUpperCase();
+  const exponent = code && ["UGX", "RWF"].includes(code) ? 0 : 2;
+  const amount = amountMinorUnits / 10 ** exponent;
+  const formatted = new Intl.NumberFormat("en-US", {
+    maximumFractionDigits: exponent,
+  }).format(amount);
+  const symbol = currencySymbol?.trim();
+  const symbolSuffix = symbol && symbol !== code ? ` (${symbol})` : "";
+  return code ? `${code} ${formatted}${symbolSuffix}` : formatted;
+}
+
 export const formatCurrency = formatAmount;
 
 export function formatDate(value: string | null | undefined) {

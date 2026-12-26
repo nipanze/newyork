@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CategoryMarketControl } from "@/components/category-market-control";
 import { ProviderMonetisationManager } from "@/components/provider-monetisation-manager";
 import { ProviderCategoryRegistrationManager } from "@/components/provider-category-registration-manager";
+import { CategoryActivationPricingManager } from "@/components/category-activation-pricing-manager";
 import { getParam, type DashboardSearchParams } from "@/lib/dashboard-filters";
 import { cn } from "@/lib/utils";
 
@@ -18,7 +19,9 @@ export default async function CategoriesPage({
   const params = await searchParams;
   const requestedTab = getParam(params, "tab");
   const activeTab =
-    requestedTab === "monetisation" || requestedTab === "registrations"
+    requestedTab === "monetisation" ||
+    requestedTab === "registrations" ||
+    requestedTab === "activation-pricing"
       ? requestedTab
       : "categories";
   const supabase = await createClient();
@@ -95,6 +98,7 @@ export default async function CategoriesPage({
       <div className="flex flex-wrap items-center gap-2 border-b border-paper-300 pb-3">
         {[
           { key: "categories", label: "Marketplace categories" },
+          { key: "activation-pricing", label: "Category activation pricing" },
           { key: "monetisation", label: "Provider & Pro pricing" },
           { key: "registrations", label: "Provider activations" },
         ].map((tab) => (
@@ -117,7 +121,9 @@ export default async function CategoriesPage({
         ))}
       </div>
 
-      {activeTab === "monetisation" ? (
+      {activeTab === "activation-pricing" ? (
+        <CategoryActivationPricingManager />
+      ) : activeTab === "monetisation" ? (
         <ProviderMonetisationManager countries={countries ?? []} />
       ) : activeTab === "registrations" ? (
         <ProviderCategoryRegistrationManager />

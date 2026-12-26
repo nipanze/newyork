@@ -3,7 +3,7 @@ import { Header } from "@/components/header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { AccountActions } from "@/components/account-actions";
-import { formatAmount, formatDateTime } from "@/lib/utils";
+import { formatAmount, formatDateTime, formatTransactionAmount } from "@/lib/utils";
 import { notFound } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
 import Link from "next/link";
@@ -251,7 +251,9 @@ export default async function UserDetailPage({ params }: { params: Promise<{ id:
                     className="flex items-center justify-between rounded-md border border-paper-200 px-3 py-2.5 text-sm"
                   >
                     <span className="font-medium capitalize text-ink-900">{tx.type?.replace("_", " ")}</span>
-                    <span className="font-tabular text-ink-700">{formatAmount(tx.amount, tx.currency_code)}</span>
+                    <span className="font-tabular text-ink-700">
+                      {formatTransactionAmount(tx.amount, tx.currency_code, tx.currency_symbol)}
+                    </span>
                     <Badge variant={tx.status === "successful" ? "confirm" : tx.status === "pending" ? "signal" : "alert"}>
                       {tx.status}
                     </Badge>
@@ -361,7 +363,7 @@ async function getTransactionsForUser(
 ) {
   const { data, error } = await supabase
     .from("transactions")
-    .select("id, type, amount, currency_code, status, created_at")
+    .select("id, type, amount, currency_code, currency_symbol, status, created_at")
     .eq("user_id", userId)
     .order("created_at", { ascending: false })
     .limit(5);

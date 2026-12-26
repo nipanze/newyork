@@ -59,8 +59,8 @@ export async function PATCH(
     }
 
     const countryCode = input.activation_price_country_code.toUpperCase();
-    const { data: previous, error: previousError } = await supabaseAdmin
-      .from("category_activation_prices_by_category")
+    const { data: previous, error: previousError } = await (supabaseAdmin as any)
+      .from("marketplace_activation_category_overrides")
       .select("*")
       .eq("country_code", countryCode)
       .eq("category_slug", slug)
@@ -70,13 +70,12 @@ export async function PATCH(
     }
 
     const { data, error } = await admin.supabase.rpc(
-      "admin_set_category_activation_category_price",
+      "admin_set_marketplace_category_activation_override",
       {
-        p_admin_id: admin.user.id,
         p_category_slug: slug,
         p_country_code: countryCode,
-        p_price_minor_units: Number(input.activation_price_minor_units),
-        p_enabled: input.activation_price_enabled,
+        p_activation_amount_minor_units: Number(input.activation_price_minor_units),
+        p_active: input.activation_price_enabled,
       }
     );
     if (error) return rpcError(error);
@@ -84,15 +83,15 @@ export async function PATCH(
     const { error: auditError } = await supabaseAdmin.from("audit_logs").insert({
       user_id: admin.user.id,
       event_type: "admin_action",
-      entity_type: "category_activation_prices_by_category",
+      entity_type: "marketplace_activation_category_overrides",
       entity_id: `${countryCode}:${slug}`,
-      action: "update_category_activation_price",
+      action: "update_marketplace_category_activation_override",
       old_values: previous,
       new_values: {
         country_code: countryCode,
         category_slug: slug,
-        activation_price_minor_units: Number(input.activation_price_minor_units),
-        enabled: input.activation_price_enabled,
+        activation_amount_minor_units: Number(input.activation_price_minor_units),
+        active: input.activation_price_enabled,
       },
     });
     if (auditError) {

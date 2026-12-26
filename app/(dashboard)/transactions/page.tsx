@@ -11,7 +11,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatAmount, formatDateTime } from "@/lib/utils";
+import { formatDateTime, formatTransactionAmount } from "@/lib/utils";
 import type { TransactionStatus } from "@/lib/types";
 import Link from "next/link";
 import {
@@ -74,7 +74,7 @@ export default async function TransactionsPage({
       <>
         <Header
           title="Transactions"
-          description="Nipanze's own revenue only — subscriptions and contact-unlock fees, never P2P funds"
+          description="Nipanze's own revenue only — category activation and subscription payments, never P2P funds"
         />
         <main className="flex-1 space-y-4 overflow-y-auto p-6">
           <AdminFilterForm resetHref="/transactions" searchParams={params} fields={buildFields(countryOptions)} />
@@ -86,7 +86,7 @@ export default async function TransactionsPage({
 
   let query = supabase
     .from("transactions")
-    .select("id, user_id, type, amount, currency_code, country, provider, status, created_at", {
+    .select("id, user_id, type, amount, currency_code, currency_symbol, country, provider, status, created_at", {
       count: "exact",
     })
     .order("created_at", { ascending: false });
@@ -113,7 +113,7 @@ export default async function TransactionsPage({
     <>
       <Header
         title="Transactions"
-        description="Nipanze's own revenue only — subscriptions and contact-unlock fees, never P2P funds"
+        description="Nipanze's own revenue only — category activation and subscription payments, never P2P funds"
       />
       <main className="flex-1 space-y-4 overflow-y-auto p-6">
         <AdminFilterForm resetHref="/transactions" searchParams={params} fields={buildFields(countryOptions)} />
@@ -152,7 +152,9 @@ export default async function TransactionsPage({
                       )}
                     </TableCell>
                     <TableCell className="capitalize">{tx.type.replace("_", " ")}</TableCell>
-                    <TableCell className="font-tabular">{formatAmount(tx.amount, tx.currency_code)}</TableCell>
+                    <TableCell className="font-tabular">
+                      {formatTransactionAmount(tx.amount, tx.currency_code, tx.currency_symbol)}
+                    </TableCell>
                     <TableCell>{tx.country}</TableCell>
                     <TableCell className="capitalize">{tx.provider}</TableCell>
                     <TableCell>
@@ -201,6 +203,9 @@ function buildFields(countryOptions: { label: string; value: string }[]) {
       type: "select" as const,
       options: [
         { label: "All types", value: "" },
+        { label: "Category activation", value: "category_activation" },
+        { label: "Provider Plan", value: "provider_plan" },
+        { label: "Pro membership", value: "pro_membership" },
         { label: "Subscription", value: "subscription" },
         { label: "Contact unlock", value: "contact_unlock" },
       ],

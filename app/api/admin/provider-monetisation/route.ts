@@ -7,7 +7,6 @@ const durations = ["daily", "weekly", "monthly"] as const;
 const proBenefits = [
   "priority_visibility",
   "enhanced_tools",
-  "additional_activation_points",
 ] as const;
 
 function isPrice(value: unknown): value is number {
