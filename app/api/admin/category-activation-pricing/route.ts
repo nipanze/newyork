@@ -71,7 +71,7 @@ export async function GET() {
         .order("sort_order"),
       db
         .from("countries")
-        .select("code, name, currency_code")
+        .select("code, name, currency_code, is_active")
         .in("code", [...supportedCountries])
         .order("name"),
       db
@@ -151,6 +151,52 @@ export async function PATCH(request: Request) {
   }
 
   const db = createAdminClient();
+  if (body.action === "tier_status") {
+    if (
+      typeof body.tier_code !== "string" ||
+      !supportedTiers.includes(body.tier_code as (typeof supportedTiers)[number]) ||
+      typeof body.active !== "boolean"
+    ) {
+      return NextResponse.json(
+        { error: "Choose Tier A, B, or C and provide an enabled status." },
+        { status: 400 }
+      );
+    }
+
+    const { data: current, error: readError } = await db
+      .from("marketplace_activation_tiers")
+      .select("id, tier_code, active")
+      .eq("tier_code", body.tier_code)
+      .maybeSingle();
+    if (readError) return NextResponse.json({ error: readError.message }, { status: 500 });
+    if (!current) return NextResponse.json({ error: "Activation tier not found." }, { status: 404 });
+
+    const { data, error } = await db
+      .from("marketplace_activation_tiers")
+      .update({ active: body.active, updated_at: new Date().toISOString() })
+      .eq("tier_code", body.tier_code)
+      .select("id, tier_code, active")
+      .single();
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+    const { error: auditError } = await db.from("audit_logs").insert({
+      user_id: admin.user.id,
+      event_type: "admin_action",
+      entity_type: "marketplace_activation_tiers",
+      entity_id: body.tier_code,
+      action: "update_marketplace_activation_tier_status",
+      old_values: current,
+      new_values: { tier_code: body.tier_code, active: body.active },
+    });
+    if (auditError) {
+      return NextResponse.json(
+        { error: `Tier status was saved but audit logging failed: ${auditError.message}` },
+        { status: 500 }
+      );
+    }
+    return NextResponse.json({ success: true, data });
+  }
+
   const countryCode =
     typeof body.country_code === "string" ? body.country_code.toUpperCase() : "";
   let rpcName: string;

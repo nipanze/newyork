@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -29,7 +30,7 @@ type Category = {
   verification_tier: "A" | "B" | "C";
   is_active: boolean;
 };
-type Country = { code: string; name: string; currency_code: string };
+type Country = { code: string; name: string; currency_code: string; is_active: boolean };
 type TierPrice = {
   id: string;
   tier_code: "A" | "B" | "C" | null;
@@ -187,6 +188,15 @@ export function CategoryActivationPricingManager() {
     );
   }
 
+  function saveTierStatus(tierCode: "A" | "B" | "C", active: boolean) {
+    const key = `tier-status:${tierCode}`;
+    void save(
+      { action: "tier_status", tier_code: tierCode, active },
+      key,
+      `Tier ${tierCode} ${active ? "enabled" : "disabled"} globally.`
+    );
+  }
+
   function saveCategoryOverride(category: Category) {
     if (!selectedCountry) return;
     const key = `override:${category.slug}:${countryCode}`;
@@ -265,15 +275,23 @@ export function CategoryActivationPricingManager() {
               >
                 {settings.countries.map((country) => (
                   <option key={country.code} value={country.code}>
-                    {country.name} · {country.currency_code}
+                    {country.name} · {country.currency_code} · {country.is_active ? "Live" : "Inactive"}
                   </option>
                 ))}
               </select>
+              <Link href="/countries" className="text-ink-800 underline hover:text-ink-900">
+                Manage markets
+              </Link>
             </label>
           ) : null}
         </CardHeader>
         <CardContent className="border-t border-paper-200 p-4 text-xs text-ink-600">
           Enter prices in whole major currency units. These launch prices are configured per market and are not exchange-rate conversions.
+          Country login and app availability is managed in{" "}
+          <Link href="/countries" className="font-medium text-ink-800 underline hover:text-ink-900">
+            Markets
+          </Link>
+          .
         </CardContent>
       </Card>
 
@@ -313,6 +331,7 @@ export function CategoryActivationPricingManager() {
                     <TableHead>Tier</TableHead>
                     <TableHead>Activation amount ({selectedCountry.currency_code})</TableHead>
                     <TableHead>Market pricing</TableHead>
+                    <TableHead>Global tier</TableHead>
                     <TableHead />
                   </TableRow>
                 </TableHeader>
@@ -323,10 +342,15 @@ export function CategoryActivationPricingManager() {
                     const key = `tier:${tierCode}:${countryCode}`;
                     const amount = currentAmount(key, row?.activation_amount_minor_units ?? 0);
                     const active = currentActive(key, row?.active ?? false);
+                    const tierActive = currentActive(
+                      `tier-status:${tierCode}`,
+                      tier?.active ?? false
+                    );
                     const dirty =
                       amount.replaceAll(",", "") !==
                         displayAmount(row?.activation_amount_minor_units ?? 0, selectedCountry.currency_code).replaceAll(",", "") ||
                       active !== (row?.active ?? false);
+                    const tierStatusDirty = tierActive !== (tier?.active ?? false);
                     return (
                       <TableRow key={tierCode}>
                         <TableCell>
@@ -355,15 +379,46 @@ export function CategoryActivationPricingManager() {
                             {active ? "Enabled" : "Disabled"}
                           </label>
                         </TableCell>
+                        <TableCell>
+                          <label className="flex items-center gap-2 text-xs text-ink-700">
+                            <input
+                              type="checkbox"
+                              checked={tierActive}
+                              onChange={(event) =>
+                                setActiveDrafts((current) => ({
+                                  ...current,
+                                  [`tier-status:${tierCode}`]: event.target.checked,
+                                }))
+                              }
+                              className="accent-ink-900"
+                            />
+                            {tierActive ? "Tier enabled" : "Tier disabled"}
+                          </label>
+                        </TableCell>
                         <TableCell className="text-right">
-                          <Button
-                            size="sm"
-                            disabled={!dirty || savingKey !== null || !tier?.active}
-                            onClick={() => saveTierPrice(tierCode)}
-                          >
-                            {savingKey === key ? "Saving…" : "Save"}
-                          </Button>
+                          <div className="flex flex-col items-end gap-1">
+                            <Button
+                              size="sm"
+                              disabled={!dirty || savingKey !== null}
+                              onClick={() => saveTierPrice(tierCode)}
+                            >
+                              {savingKey === key ? "Saving…" : "Save price"}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={!tierStatusDirty || savingKey !== null}
+                              onClick={() => saveTierStatus(tierCode, tierActive)}
+                            >
+                              {savingKey === `tier-status:${tierCode}` ? "Saving…" : "Save tier status"}
+                            </Button>
+                          </div>
                           {message?.key === key ? (
+                            <p role={message.error ? "alert" : "status"} className={`mt-1 text-[10px] ${message.error ? "text-clay-alert" : "text-teal-confirm"}`}>
+                              {message.text}
+                            </p>
+                          ) : null}
+                          {message?.key === `tier-status:${tierCode}` ? (
                             <p role={message.error ? "alert" : "status"} className={`mt-1 text-[10px] ${message.error ? "text-clay-alert" : "text-teal-confirm"}`}>
                               {message.text}
                             </p>
@@ -421,7 +476,10 @@ export function CategoryActivationPricingManager() {
                           : tierAmount;
                         const hasEffectivePrice =
                           category.is_active &&
-                          settings.tiers.find((tier) => tier.tier_code === category.verification_tier)?.active === true &&
+                          currentActive(
+                            `tier-status:${category.verification_tier}`,
+                            settings.tiers.find((tier) => tier.tier_code === category.verification_tier)?.active ?? false
+                          ) &&
                           currentActive(`tier:${category.verification_tier}:${countryCode}`, tierPrice?.active ?? false) &&
                           Number(previewAmount.replaceAll(",", "")) > 0;
                         const previewLabel = hasEffectivePrice
