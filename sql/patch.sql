@@ -2146,8 +2146,6 @@ set search_path = public, pg_temp
 as $$
 declare
   v_user_id uuid := auth.uid();
-  v_max_cap int := 30;
-  v_current_count int;
   v_item record;
   v_slug text;
   v_meta jsonb;
@@ -2157,35 +2155,13 @@ begin
     raise exception 'Not authenticated' using errcode = '42501';
   end if;
 
-  select coalesce(nullif(setting_value, '')::int, 30)
-  into v_max_cap
-  from public.system_settings
-  where setting_key = 'max_provider_capabilities'
-    and (country is null or country = '__global__')
-  limit 1;
-  v_max_cap := coalesce(v_max_cap, 30);
-
   -- Extract incoming slugs
   for v_item in select * from jsonb_to_recordset(p_items) as x(capability_slug text, metadata jsonb)
   loop
     v_incoming_slugs := array_append(v_incoming_slugs, v_item.capability_slug);
   end loop;
 
-  -- Calculate anticipated total
-  select count(*)
-  into v_current_count
-  from public.provider_capabilities pc
-  join public.need_capabilities nc on nc.slug = pc.capability_slug
-  where pc.user_id = v_user_id
-    and (
-      (p_category_slug is not null and nc.category_slug <> p_category_slug)
-      or (p_category_slug is null and not (pc.capability_slug = any(p_remove_slugs)))
-    );
-
-  if (v_current_count + coalesce(array_length(v_incoming_slugs, 1), 0)) > v_max_cap then
-    raise exception 'Maximum limit of % provider capabilities reached.' , v_max_cap
-      using errcode = 'P0206';
-  end if;
+  -- Provider capability registration has no service-count limit.
 
   -- Process explicit removals
   if p_remove_slugs is not null and array_length(p_remove_slugs, 1) > 0 then
@@ -2393,8 +2369,6 @@ values
    'Enables Provider Services v2 multi-capability flow.', true),
   ('work_profiles_enabled', null, 'false', 'boolean', 'provider',
    'Enables Work Profiles and roles across categories.', true),
-  ('max_provider_capabilities', null, '30', 'number', 'provider',
-   'Maximum number of provider capabilities per user.', true),
   ('work_profile_requires_kyc', null, 'true', 'boolean', 'provider',
    'Requires approved KYC status for work profile marketplace matching.', true),
   ('hire_person_needs_enabled', null, 'false', 'boolean', 'provider',
@@ -2595,8 +2569,6 @@ declare
   v_user uuid := auth.uid();
   v_type text;
   v_is_work boolean;
-  v_max int := 30;
-  v_count int;
   v_item record;
   v_incoming text[] := array[]::text[];
 begin
@@ -2624,20 +2596,7 @@ begin
     end if;
     v_incoming := array_append(v_incoming, v_item.capability_slug);
   end loop;
-  select coalesce(nullif(setting_value, '')::int, 30) into v_max
-    from public.system_settings where setting_key = 'max_provider_capabilities'
-      and (country is null or country = '__global__') limit 1;
-  select count(*) into v_count from public.provider_capabilities pc
-    join public.need_capabilities nc on nc.slug = pc.capability_slug
-    where pc.user_id = v_user and (
-      (p_category_slug is not null and nc.category_slug <> p_category_slug)
-      or (p_category_slug is null and not (pc.capability_slug = any(coalesce(p_remove_slugs, array[]::text[]))))
-      or (p_category_slug is not null and coalesce(v_type, 'company') = 'individual'
-          and nc.capability_type = 'service' and nc.category_slug = p_category_slug)
-    );
-  if v_count + cardinality(v_incoming) > coalesce(v_max, 30) then
-    raise exception 'Maximum limit of % provider capabilities reached.', coalesce(v_max, 30) using errcode = 'P0206';
-  end if;
+  -- Provider capability registration has no service-count limit.
   if coalesce(cardinality(p_remove_slugs), 0) > 0 then
     delete from public.provider_capabilities where user_id = v_user and capability_slug = any(p_remove_slugs);
   end if;
@@ -3201,8 +3160,6 @@ declare
   v_country text;
   v_type text;
   v_enabled text;
-  v_limit integer := 30;
-  v_count integer;
   v_services text[] := coalesce(p_services, array[]::text[]);
   v_roles text[] := coalesce(p_roles, array[]::text[]);
   v_service text;
@@ -3285,20 +3242,7 @@ begin
     raise exception 'Service areas must be district or city names.' using errcode = 'P0204';
   end if;
 
-  select coalesce(nullif(setting_value, '')::integer, 30) into v_limit
-    from public.system_settings
-    where setting_key = 'max_provider_capabilities'
-      and (country = v_country or country is null)
-    order by (country = v_country) desc nulls last limit 1;
-  v_limit := coalesce(v_limit, 30);
-  select count(*) into v_count
-    from public.provider_capabilities pc
-    join public.need_capabilities nc on nc.slug = pc.capability_slug
-    where pc.user_id = v_user
-      and (nc.category_slug <> p_category_slug or nc.capability_type = 'work');
-  if v_count + cardinality(v_services) > v_limit then
-    raise exception 'Maximum limit of % provider capabilities reached.', v_limit using errcode = 'P0206';
-  end if;
+  -- Provider capability registration has no service-count limit.
 
   if jsonb_array_length(coalesce(p_evidence, '[]'::jsonb)) > 0 then
     select count(distinct e.file_url) into v_recent_uploads
@@ -9277,7 +9221,7 @@ create or replace function public.save_provider_capabilities(
 language plpgsql security definer
 set search_path = public, private, pg_temp as $$
 declare
-  v_user uuid := auth.uid(); v_type text; v_max int := 30; v_count int;
+  v_user uuid := auth.uid(); v_type text;
   v_item record; v_kind text; v_category text;
   v_incoming text[] := array[]::text[];
 begin
@@ -9304,19 +9248,7 @@ begin
     end if;
     v_incoming := array_append(v_incoming, v_item.capability_slug);
   end loop;
-  select coalesce(nullif(setting_value, '')::int, 30) into v_max
-    from public.system_settings where setting_key = 'max_provider_capabilities'
-      and (country is null or country = '__global__') limit 1;
-  select count(*) into v_count from public.provider_capabilities pc
-    join public.need_capabilities nc on nc.slug = pc.capability_slug
-    where pc.user_id = v_user
-      and (p_category_slug is null or nc.category_slug <> p_category_slug
-           or pc.identity_type = v_type or nc.capability_type = 'work')
-      and (p_category_slug is not null
-           or not (pc.capability_slug = any(coalesce(p_remove_slugs, array[]::text[]))));
-  if v_count + cardinality(v_incoming) > coalesce(v_max, 30) then
-    raise exception 'Maximum limit of % provider capabilities reached.', coalesce(v_max, 30) using errcode = 'P0206';
-  end if;
+  -- Provider capability registration has no service-count limit.
   if coalesce(cardinality(p_remove_slugs), 0) > 0 then
     delete from public.provider_capabilities pc
       where pc.user_id = v_user and pc.capability_slug = any(p_remove_slugs)
@@ -12192,7 +12124,7 @@ create or replace function public.save_provider_capabilities(
 language plpgsql security definer
 set search_path = public, private, pg_temp as $$
 declare
-  v_user uuid := auth.uid(); v_type text; v_max int := 30; v_count int;
+  v_user uuid := auth.uid(); v_type text;
   v_item record; v_kind text; v_category text;
   v_incoming text[] := array[]::text[];
 begin
@@ -12221,20 +12153,7 @@ begin
     end if;
     v_incoming := array_append(v_incoming, v_item.capability_slug);
   end loop;
-  select coalesce(nullif(setting_value, '')::int, 30) into v_max
-  from public.system_settings where setting_key = 'max_provider_capabilities'
-    and (country is null or country = '__global__') limit 1;
-  select count(*) into v_count from public.provider_capabilities pc
-  join public.need_capabilities nc on nc.slug = pc.capability_slug
-  where pc.user_id = v_user
-    and (p_category_slug is null or nc.category_slug <> p_category_slug
-      or pc.identity_type = v_type or nc.capability_type = 'work')
-    and (p_category_slug is not null
-      or not (pc.capability_slug = any(coalesce(p_remove_slugs, array[]::text[]))));
-  if v_count + cardinality(v_incoming) > coalesce(v_max, 30) then
-    raise exception 'Maximum limit of % provider capabilities reached.', coalesce(v_max, 30)
-      using errcode = 'P0206';
-  end if;
+  -- Provider capability registration has no service-count limit.
   if coalesce(cardinality(p_remove_slugs), 0) > 0 then
     delete from public.provider_capabilities pc
     where pc.user_id = v_user and pc.capability_slug = any(p_remove_slugs)
@@ -12395,8 +12314,6 @@ declare
   v_country text;
   v_type text;
   v_enabled text;
-  v_limit integer := 30;
-  v_count integer;
   v_services text[] := coalesce(p_services, array[]::text[]);
   v_roles text[] := coalesce(p_roles, array[]::text[]);
   v_service text;
@@ -12479,20 +12396,7 @@ begin
     raise exception 'Service areas must be district or city names.' using errcode = 'P0204';
   end if;
 
-  select coalesce(nullif(setting_value, '')::integer, 30) into v_limit
-    from public.system_settings
-    where setting_key = 'max_provider_capabilities'
-      and (country = v_country or country is null)
-    order by (country = v_country) desc nulls last limit 1;
-  v_limit := coalesce(v_limit, 30);
-  select count(*) into v_count
-    from public.provider_capabilities pc
-    join public.need_capabilities nc on nc.slug = pc.capability_slug
-    where pc.user_id = v_user
-      and (nc.category_slug <> p_category_slug or nc.capability_type = 'work');
-  if v_count + cardinality(v_services) > v_limit then
-    raise exception 'Maximum limit of % provider capabilities reached.', v_limit using errcode = 'P0206';
-  end if;
+  -- Provider capability registration has no service-count limit.
 
   if jsonb_array_length(coalesce(p_evidence, '[]'::jsonb)) > 0 then
     select count(distinct e.file_url) into v_recent_uploads

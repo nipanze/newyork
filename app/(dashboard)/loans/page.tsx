@@ -63,7 +63,11 @@ export default async function LoansPage({
     if (borrowerNameQ) profileQuery = profileQuery.ilike("full_name", `%${borrowerNameQ}%`);
     if (borrowerPhoneQ) profileQuery = profileQuery.ilike("phone", `%${borrowerPhoneQ}%`);
     const { data: matchedProfiles, error: profileError } = await profileQuery;
-    if (profileError) throw new Error(`Could not search borrowers: ${profileError.message}`);
+    if (profileError) {
+      throw new Error(
+        `Could not search borrowers: ${profileError?.message ?? "Unknown error"}`
+      );
+    }
     allowedBorrowerIds = (matchedProfiles ?? []).map((p) => p.id);
     if (allowedBorrowerIds.length === 0) {
       // No matching borrowers — return empty

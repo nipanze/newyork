@@ -11,6 +11,10 @@ import { ProviderReviewActions } from "@/components/provider-review-actions";
 import { formatDateTime } from "@/lib/utils";
 import { fetchAllPages } from "@/lib/admin/fetch-all-pages";
 import {
+  loanFinancingCapabilityLabel,
+  loansAndFinancingCategoryName,
+} from "@/lib/loan-financing-service-groups";
+import {
   getPage,
   getPageSize,
   getParam,
@@ -526,10 +530,17 @@ export default async function VerificationsPage({
                         </TableCell>
                         <TableCell>
                           <span className="font-medium text-ink-900">
-                            {capability?.name || row.provider_capabilities?.capability_slug}
+                            {loanFinancingCapabilityLabel(
+                              capability?.category_slug,
+                              row.provider_capabilities?.capability_slug,
+                              capability?.name ||
+                                row.provider_capabilities?.capability_slug,
+                            )}
                           </span>
                           <p className="text-xs text-ink-500 capitalize">
-                            {capability?.category_slug?.replace(/_/g, " ")}
+                            {capability?.category_slug === "financial_services"
+                              ? loansAndFinancingCategoryName
+                              : capability?.category_slug?.replace(/_/g, " ")}
                           </p>
                         </TableCell>
                         <TableCell className="text-xs text-ink-700">
@@ -773,7 +784,12 @@ export default async function VerificationsPage({
                         </TableCell>
                         <TableCell>
                           <span className="font-medium text-ink-900">
-                            {capability?.name || row.provider_capabilities?.capability_slug}
+                            {loanFinancingCapabilityLabel(
+                              capability?.category_slug,
+                              row.provider_capabilities?.capability_slug,
+                              capability?.name ||
+                                row.provider_capabilities?.capability_slug,
+                            )}
                           </span>
                         </TableCell>
                         <TableCell className="text-xs text-ink-700 font-mono">

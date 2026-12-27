@@ -8,6 +8,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ProviderDocumentViewer } from "@/components/provider-document-viewer";
 import { ProviderReviewActions } from "@/components/provider-review-actions";
 import { ProviderActivationActions } from "@/components/provider-activation-actions";
+import {
+  loanFinancingCapabilityLabel,
+  loansAndFinancingCategoryName,
+} from "@/lib/loan-financing-service-groups";
 import { formatDateTime } from "@/lib/utils";
 import { getSubscriptionPlanLabel } from "@/lib/types";
 import { ArrowLeft, Building2, User, ShieldCheck } from "lucide-react";
@@ -492,10 +496,16 @@ export default async function ProviderDetailPage({
                     <TableRow key={cap.id}>
                       <TableCell>
                         <span className="font-medium text-ink-900">
-                          {cap.need_capabilities?.name || cap.capability_slug}
+                          {loanFinancingCapabilityLabel(
+                            cap.need_capabilities?.category_slug,
+                            cap.capability_slug,
+                            cap.need_capabilities?.name || cap.capability_slug,
+                          )}
                         </span>
                         <p className="text-[11px] text-ink-500 capitalize">
-                          {cap.need_capabilities?.category_slug?.replace(/_/g, " ")}
+                          {cap.need_capabilities?.category_slug === "financial_services"
+                            ? loansAndFinancingCategoryName
+                            : cap.need_capabilities?.category_slug?.replace(/_/g, " ")}
                         </p>
                         <p className="mt-1 text-[11px] text-ink-600">
                           Tier {tier} · {activationCost} activation point{activationCost === 1 ? "" : "s"} · {allowance} point identity allowance

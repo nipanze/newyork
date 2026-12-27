@@ -8,6 +8,11 @@ import { CapabilityPolicyEditor } from "@/components/capability-policy-editor";
 import { ProviderActivationPolicyEditor } from "@/components/provider-activation-policy-editor";
 import { ProviderCategoryRestrictionEditor } from "@/components/provider-category-restriction-editor";
 import { VerificationRequirementEditor } from "@/components/verification-requirement-editor";
+import {
+  loanFinancingCapabilityLabel,
+  loanFinancingGroupSlug,
+  loansAndFinancingCategoryName,
+} from "@/lib/loan-financing-service-groups";
 import { SlidersHorizontal, ArrowLeft, ShieldCheck } from "lucide-react";
 
 export const dynamic = "force-dynamic";
@@ -153,7 +158,10 @@ export default async function CapabilitiesSettingsPage() {
                   return (
                     <TableRow key={category.slug}>
                       <TableCell className="font-medium text-ink-900">
-                        {category.icon} {category.name || category.slug}
+                        {category.icon}{" "}
+                        {category.slug === "financial_services"
+                          ? loansAndFinancingCategoryName
+                          : category.name || category.slug}
                       </TableCell>
                       <TableCell>
                         <Badge variant="neutral">Tier {category.verification_tier || "B"}</Badge>
@@ -201,16 +209,28 @@ export default async function CapabilitiesSettingsPage() {
                   </TableCell>
                 </TableRow>
               ) : (
-                capabilities.map((cap) => (
+                capabilities.map((cap) => {
+                  const groupSlug = loanFinancingGroupSlug(
+                    cap.category_slug,
+                    cap.slug,
+                  );
+                  return (
                   <TableRow key={cap.slug}>
                     <TableCell className="font-medium text-ink-900">
-                      {cap.need_categories?.icon} {cap.need_categories?.name || cap.category_slug}
+                      {cap.need_categories?.icon}{" "}
+                      {cap.category_slug === "financial_services"
+                        ? loansAndFinancingCategoryName
+                        : cap.need_categories?.name || cap.category_slug}
                     </TableCell>
                     <TableCell className="font-medium text-ink-900">
-                      {cap.name}
+                      {loanFinancingCapabilityLabel(
+                        cap.category_slug,
+                        cap.slug,
+                        cap.name,
+                      )}
                     </TableCell>
                     <TableCell className="font-mono text-xs text-ink-500">
-                      {cap.slug}
+                      {groupSlug || cap.slug}
                     </TableCell>
                     <TableCell>
                       <Badge
@@ -239,7 +259,8 @@ export default async function CapabilitiesSettingsPage() {
                       />
                     </TableCell>
                   </TableRow>
-                ))
+                  );
+                })
               )}
             </TableBody>
           </Table>

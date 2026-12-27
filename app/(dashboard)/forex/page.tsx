@@ -66,7 +66,11 @@ export default async function ForexPage({
     if (requesterNameQ) profileQuery = profileQuery.ilike("full_name", `%${requesterNameQ}%`);
     if (requesterPhoneQ) profileQuery = profileQuery.ilike("phone", `%${requesterPhoneQ}%`);
     const { data: matchedProfiles, error: profileError } = await profileQuery;
-    if (profileError) throw new Error(`Could not search requesters: ${profileError.message}`);
+    if (profileError) {
+      throw new Error(
+        `Could not search requesters: ${profileError?.message ?? "Unknown error"}`
+      );
+    }
     allowedRequesterIds = (matchedProfiles ?? []).map((p) => p.id);
   }
 
