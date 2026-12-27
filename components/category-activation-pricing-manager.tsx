@@ -15,9 +15,10 @@ import {
   TableRow,
 } from "@/components/ui/table";
 
+type TierCode = "A" | "B" | "C";
 type Tier = {
   id: string;
-  tier_code: "A" | "B" | "C";
+  tier_code: TierCode;
   name: string;
   description: string;
   active: boolean;
@@ -27,13 +28,13 @@ type Category = {
   name: string;
   icon: string;
   sort_order: number;
-  verification_tier: "A" | "B" | "C";
+  verification_tier: TierCode;
   is_active: boolean;
 };
 type Country = { code: string; name: string; currency_code: string; is_active: boolean };
 type TierPrice = {
   id: string;
-  tier_code: "A" | "B" | "C" | null;
+  tier_code: TierCode | null;
   country_code: string;
   currency_code: string;
   currency_symbol: string;
@@ -55,8 +56,8 @@ type PricingSettings = {
   overrides: CategoryOverride[];
 };
 
-const tierCodes = ["A", "B", "C"] as const;
-const tierLabels: Record<(typeof tierCodes)[number], string> = {
+const tierCodes: TierCode[] = ["A", "B", "C"];
+const tierLabels: Record<TierCode, string> = {
   A: "General Services",
   B: "Professional Services",
   C: "Specialised & Financial Services",
@@ -134,9 +135,8 @@ export function CategoryActivationPricingManager() {
   );
 
   function currentAmount(key: string, amountMinorUnits: number) {
-    const country = selectedCountry;
-    if (!country) return "";
-    return amountDrafts[key] ?? displayAmount(amountMinorUnits, country.currency_code);
+    if (!selectedCountry) return "";
+    return amountDrafts[key] ?? displayAmount(amountMinorUnits, selectedCountry.currency_code);
   }
 
   function currentActive(key: string, active: boolean) {
@@ -154,8 +154,8 @@ export function CategoryActivationPricingManager() {
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error ?? "Could not save activation pricing.");
-      setMessage({ key, text: successText, error: false });
       await loadSettings();
+      setMessage({ key, text: successText, error: false });
     } catch (error) {
       setMessage({
         key,
@@ -167,11 +167,13 @@ export function CategoryActivationPricingManager() {
     }
   }
 
-  function saveTierPrice(tierCode: "A" | "B" | "C") {
+  function saveTierPrice(tierCode: TierCode) {
     if (!selectedCountry) return;
     const saved = pricesByTier.get(tierCode);
     const key = `tier:${tierCode}:${countryCode}`;
-    const amount = Number(currentAmount(key, saved?.activation_amount_minor_units ?? 0).replaceAll(",", ""));
+    const amount = Number(
+      currentAmount(key, saved?.activation_amount_minor_units ?? 0).replaceAll(",", "")
+    );
     const active = currentActive(key, saved?.active ?? false);
     if (!Number.isSafeInteger(amount) || amount < 0) {
       setMessage({ key, text: "Enter a non-negative whole-number price.", error: true });
@@ -188,7 +190,7 @@ export function CategoryActivationPricingManager() {
     );
   }
 
-  function saveTierStatus(tierCode: "A" | "B" | "C", active: boolean) {
+  function saveTierStatus(tierCode: TierCode, active: boolean) {
     const key = `tier-status:${tierCode}`;
     void save(
       { action: "tier_status", tier_code: tierCode, active },
@@ -204,12 +206,8 @@ export function CategoryActivationPricingManager() {
       key,
       overridesByCategory.get(category.slug)?.activation_amount_minor_units ?? 0
     ).replaceAll(",", "").trim();
-    if (!rawAmount) {
-      setMessage({ key, text: "Enter a whole-number override price.", error: true });
-      return;
-    }
     const amount = Number(rawAmount);
-    if (!Number.isSafeInteger(amount) || amount <= 0) {
+    if (!rawAmount || !Number.isSafeInteger(amount) || amount <= 0) {
       setMessage({ key, text: "An override price must be a positive whole number.", error: true });
       return;
     }
@@ -235,7 +233,7 @@ export function CategoryActivationPricingManager() {
     );
   }
 
-  function updateTier(category: Category, tierCode: "A" | "B" | "C") {
+  function updateTier(category: Category, tierCode: TierCode) {
     if (tierCode === category.verification_tier) return;
     const key = `category:${category.slug}`;
     void save(
@@ -248,7 +246,8 @@ export function CategoryActivationPricingManager() {
   const orderedCategories = useMemo(
     () =>
       [...(settings?.categories ?? [])].sort((first, second) => {
-        const tierDifference = tierCodes.indexOf(first.verification_tier) - tierCodes.indexOf(second.verification_tier);
+        const tierDifference =
+          tierCodes.indexOf(first.verification_tier) - tierCodes.indexOf(second.verification_tier);
         return tierDifference || first.sort_order - second.sort_order || first.name.localeCompare(second.name);
       }),
     [settings]
@@ -261,14 +260,15 @@ export function CategoryActivationPricingManager() {
           <div>
             <CardTitle className="text-lg">Category activation pricing</CardTitle>
             <CardDescription className="mt-1">
-              Configure the three category tiers by market. Category prices inherit their tier price unless an override is set.
+              Configure the three category tiers by country. Category prices use their assigned tier
+              unless a country-specific override is set.
             </CardDescription>
           </div>
           {settings?.countries.length ? (
             <label className="flex items-center gap-2 text-xs text-ink-600">
-              Market
+              Country
               <select
-                aria-label="Activation pricing market"
+                aria-label="Activation pricing country"
                 value={countryCode}
                 onChange={(event) => setCountryCode(event.target.value)}
                 className="h-9 rounded-md border border-paper-300 bg-white px-2 text-xs text-ink-900"
@@ -286,8 +286,8 @@ export function CategoryActivationPricingManager() {
           ) : null}
         </CardHeader>
         <CardContent className="border-t border-paper-200 p-4 text-xs text-ink-600">
-          Enter prices in whole major currency units. These launch prices are configured per market and are not exchange-rate conversions.
-          Country login and app availability is managed in{" "}
+          Prices are configured independently for each country and are not exchange-rate conversions.
+          Amounts are entered in whole major currency units. Market availability is managed in{" "}
           <Link href="/countries" className="font-medium text-ink-800 underline hover:text-ink-900">
             Markets
           </Link>
@@ -295,33 +295,25 @@ export function CategoryActivationPricingManager() {
         </CardContent>
       </Card>
 
-      {loading && (
+      {loading ? (
         <Card><CardContent className="p-5 text-sm text-ink-500">Loading activation pricing…</CardContent></Card>
-      )}
-      {loadingError && (
+      ) : null}
+      {loadingError ? (
         <Card className="border-clay-alert/40">
           <CardContent className="space-y-3 p-5">
             <p role="alert" className="text-sm text-clay-alert">{loadingError}</p>
             <Button size="sm" variant="outline" onClick={() => void loadSettings()}>Retry</Button>
           </CardContent>
         </Card>
-      )}
-      {message && message.key === "global" ? (
-        <p
-          role={message.error ? "alert" : "status"}
-          className={`rounded-md border p-3 text-sm ${message.error ? "border-clay-alert/30 bg-clay-alert/5 text-clay-alert" : "border-teal-confirm/30 bg-teal-confirm/5 text-teal-confirm"}`}
-        >
-          {message.text}
-        </p>
       ) : null}
 
-      {!loading && !loadingError && settings && selectedCountry && (
+      {!loading && !loadingError && settings && selectedCountry ? (
         <>
           <Card>
             <CardHeader>
               <CardTitle className="text-sm">Tier prices · {selectedCountry.name}</CardTitle>
               <CardDescription>
-                {selectedCountry.currency_code} prices are stored in exact currency subunits for checkout.
+                The tier price is the default activation fee for categories assigned to that tier.
               </CardDescription>
             </CardHeader>
             <CardContent className="p-0">
@@ -337,24 +329,23 @@ export function CategoryActivationPricingManager() {
                 </TableHeader>
                 <TableBody>
                   {tierCodes.map((tierCode) => {
-                    const row = pricesByTier.get(tierCode);
+                    const price = pricesByTier.get(tierCode);
                     const tier = settings.tiers.find((item) => item.tier_code === tierCode);
                     const key = `tier:${tierCode}:${countryCode}`;
-                    const amount = currentAmount(key, row?.activation_amount_minor_units ?? 0);
-                    const active = currentActive(key, row?.active ?? false);
-                    const tierActive = currentActive(
-                      `tier-status:${tierCode}`,
-                      tier?.active ?? false
-                    );
+                    const amount = currentAmount(key, price?.activation_amount_minor_units ?? 0);
+                    const active = currentActive(key, price?.active ?? false);
+                    const tierActive = currentActive(`tier-status:${tierCode}`, tier?.active ?? false);
                     const dirty =
                       amount.replaceAll(",", "") !==
-                        displayAmount(row?.activation_amount_minor_units ?? 0, selectedCountry.currency_code).replaceAll(",", "") ||
-                      active !== (row?.active ?? false);
+                        displayAmount(price?.activation_amount_minor_units ?? 0, selectedCountry.currency_code).replaceAll(",", "") ||
+                      active !== (price?.active ?? false);
                     const tierStatusDirty = tierActive !== (tier?.active ?? false);
                     return (
                       <TableRow key={tierCode}>
                         <TableCell>
-                          <p className="font-medium text-ink-900">Tier {tierCode} · {tier?.name ?? tierLabels[tierCode]}</p>
+                          <p className="font-medium text-ink-900">
+                            Tier {tierCode} · {tier?.name ?? tierLabels[tierCode]}
+                          </p>
                           <p className="text-[10px] text-ink-500">{tier?.description}</p>
                         </TableCell>
                         <TableCell>
@@ -364,7 +355,9 @@ export function CategoryActivationPricingManager() {
                             step="1"
                             value={amount}
                             aria-label={`Tier ${tierCode} price in ${selectedCountry.name}`}
-                            onChange={(event) => setAmountDrafts((current) => ({ ...current, [key]: event.target.value }))}
+                            onChange={(event) =>
+                              setAmountDrafts((current) => ({ ...current, [key]: event.target.value }))
+                            }
                             className="h-8 max-w-48 text-xs tabular-nums"
                           />
                         </TableCell>
@@ -373,7 +366,9 @@ export function CategoryActivationPricingManager() {
                             <input
                               type="checkbox"
                               checked={active}
-                              onChange={(event) => setActiveDrafts((current) => ({ ...current, [key]: event.target.checked }))}
+                              onChange={(event) =>
+                                setActiveDrafts((current) => ({ ...current, [key]: event.target.checked }))
+                              }
                               className="accent-ink-900"
                             />
                             {active ? "Enabled" : "Disabled"}
@@ -436,7 +431,8 @@ export function CategoryActivationPricingManager() {
             <CardHeader>
               <CardTitle className="text-sm">Marketplace categories and effective prices</CardTitle>
               <CardDescription>
-                Preview shows the selected tier price or the category-specific override for {selectedCountry.name}. Remove an override to return to tier pricing.
+                Categories are grouped by their assigned tier. Preview uses the selected country’s
+                tier price or active category override.
               </CardDescription>
             </CardHeader>
             <CardContent className="p-0">
@@ -453,116 +449,118 @@ export function CategoryActivationPricingManager() {
                 <TableBody>
                   {tierCodes.map((tierCode) => (
                     <Fragment key={`tier-section-${tierCode}`}>
-                      <TableRow key={`tier-${tierCode}`} className="bg-paper-100">
+                      <TableRow className="bg-paper-100">
                         <TableCell colSpan={5} className="py-2 font-semibold text-ink-900">
                           Tier {tierCode} · {settings.tiers.find((item) => item.tier_code === tierCode)?.name ?? tierLabels[tierCode]}
                         </TableCell>
                       </TableRow>
-                      {orderedCategories.filter((category) => category.verification_tier === tierCode).map((category) => {
-                        const override = overridesByCategory.get(category.slug);
-                        const tierPrice = pricesByTier.get(category.verification_tier);
-                        const key = `override:${category.slug}:${countryCode}`;
-                        const draft = amountDrafts[key];
-                        const savedOverrideAmount = override
-                          ? displayAmount(override.activation_amount_minor_units, selectedCountry.currency_code)
-                          : "";
-                        const overrideAmount = draft ?? savedOverrideAmount;
-                        const tierAmount = currentAmount(
-                          `tier:${category.verification_tier}:${countryCode}`,
-                          tierPrice?.activation_amount_minor_units ?? 0
-                        );
-                        const previewAmount = overrideAmount.trim()
-                          ? overrideAmount
-                          : tierAmount;
-                        const hasEffectivePrice =
-                          category.is_active &&
-                          currentActive(
-                            `tier-status:${category.verification_tier}`,
-                            settings.tiers.find((tier) => tier.tier_code === category.verification_tier)?.active ?? false
-                          ) &&
-                          currentActive(`tier:${category.verification_tier}:${countryCode}`, tierPrice?.active ?? false) &&
-                          Number(previewAmount.replaceAll(",", "")) > 0;
-                        const previewLabel = hasEffectivePrice
-                          ? `${selectedCountry.currency_code} ${Number(previewAmount.replaceAll(",", "")).toLocaleString("en")}`
-                          : "Unavailable";
-                        const overrideDirty = overrideAmount.trim() !== savedOverrideAmount.replaceAll(",", "");
-                        const rowKey = `category:${category.slug}`;
+                      {orderedCategories
+                        .filter((category) => category.verification_tier === tierCode)
+                        .map((category) => {
+                          const savedOverride = overridesByCategory.get(category.slug);
+                          const override = savedOverride?.active ? savedOverride : undefined;
+                          const tierPrice = pricesByTier.get(category.verification_tier);
+                          const key = `override:${category.slug}:${countryCode}`;
+                          const draft = amountDrafts[key];
+                          const savedAmount = override
+                            ? displayAmount(override.activation_amount_minor_units, selectedCountry.currency_code)
+                            : "";
+                          const overrideAmount = draft ?? savedAmount;
+                          const tierAmount = currentAmount(
+                            `tier:${category.verification_tier}:${countryCode}`,
+                            tierPrice?.activation_amount_minor_units ?? 0
+                          );
+                          const hasEffectivePrice =
+                            category.is_active &&
+                            currentActive(
+                              `tier-status:${category.verification_tier}`,
+                              settings.tiers.find((item) => item.tier_code === category.verification_tier)?.active ?? false
+                            ) &&
+                            currentActive(`tier:${category.verification_tier}:${countryCode}`, tierPrice?.active ?? false) &&
+                            Number((overrideAmount.trim() ? overrideAmount : tierAmount).replaceAll(",", "")) > 0;
+                          const previewAmount = overrideAmount.trim() ? overrideAmount : tierAmount;
+                          const previewLabel = hasEffectivePrice
+                            ? `${selectedCountry.currency_code} ${Number(previewAmount.replaceAll(",", "")).toLocaleString("en")}`
+                            : "Unavailable";
+                          const dirty = overrideAmount.trim() !== savedAmount.replaceAll(",", "");
 
-                        return (
-                          <TableRow key={category.slug}>
-                            <TableCell>
-                              <p className="font-medium text-ink-900">{category.icon} {category.name}</p>
-                              <p className="font-mono text-[10px] text-ink-500">{category.slug}</p>
-                            </TableCell>
-                            <TableCell>
-                              <select
-                                aria-label={`Activation tier for ${category.name}`}
-                                value={category.verification_tier}
-                                disabled={savingKey !== null}
-                                onChange={(event) => updateTier(category, event.target.value as "A" | "B" | "C")}
-                                className="rounded border border-paper-300 bg-white px-2 py-1.5 text-xs text-ink-900"
-                              >
-                                {tierCodes.map((code) => <option key={code} value={code}>Tier {code}</option>)}
-                              </select>
-                            </TableCell>
-                            <TableCell>
-                              <div className="flex max-w-56 items-center gap-2">
-                                <Input
-                                  type="number"
-                                  min="0"
-                                  step="1"
-                                  placeholder="Use tier price"
-                                  value={overrideAmount}
-                                  aria-label={`${category.name} override price in ${selectedCountry.name}`}
-                                  onChange={(event) => setAmountDrafts((current) => ({ ...current, [key]: event.target.value }))}
-                                  className="h-8 text-xs tabular-nums"
-                                />
-                                {override?.active ? <Badge variant="neutral">Override</Badge> : null}
-                              </div>
-                            </TableCell>
-                            <TableCell>
-                              <div>
+                          return (
+                            <TableRow key={category.slug}>
+                              <TableCell>
+                                <p className="font-medium text-ink-900">{category.icon} {category.name}</p>
+                                <p className="font-mono text-[10px] text-ink-500">{category.slug}</p>
+                              </TableCell>
+                              <TableCell>
+                                <select
+                                  aria-label={`Activation tier for ${category.name}`}
+                                  value={category.verification_tier}
+                                  disabled={savingKey !== null}
+                                  onChange={(event) => updateTier(category, event.target.value as TierCode)}
+                                  className="rounded border border-paper-300 bg-white px-2 py-1.5 text-xs text-ink-900"
+                                >
+                                  {tierCodes.map((code) => (
+                                    <option key={code} value={code}>Tier {code}</option>
+                                  ))}
+                                </select>
+                              </TableCell>
+                              <TableCell>
+                                <div className="flex max-w-56 items-center gap-2">
+                                  <Input
+                                    type="number"
+                                    min="0"
+                                    step="1"
+                                    placeholder="Use tier price"
+                                    value={overrideAmount}
+                                    aria-label={`${category.name} override price in ${selectedCountry.name}`}
+                                    onChange={(event) =>
+                                      setAmountDrafts((current) => ({ ...current, [key]: event.target.value }))
+                                    }
+                                    className="h-8 text-xs tabular-nums"
+                                  />
+                                  {override ? <Badge variant="neutral">Override</Badge> : null}
+                                </div>
+                              </TableCell>
+                              <TableCell>
                                 <p className="font-medium text-ink-900">{previewLabel}</p>
                                 <p className="text-[10px] text-ink-500">
-                                  {overrideAmount.trim() ? "Category override" : `Tier ${category.verification_tier}`}
+                                  {override ? "Category override" : `Tier ${category.verification_tier}`}
                                   {!category.is_active ? " · category hidden" : ""}
                                 </p>
-                              </div>
-                            </TableCell>
-                            <TableCell className="text-right">
-                              <div className="flex justify-end gap-2">
-                                <Button
-                                  size="sm"
-                                  disabled={!overrideDirty || savingKey !== null || !overrideAmount.trim()}
-                                  onClick={() => saveCategoryOverride(category)}
-                                >
-                                  {savingKey === key ? "Saving…" : "Save override"}
-                                </Button>
-                                {override ? (
+                              </TableCell>
+                              <TableCell className="text-right">
+                                <div className="flex justify-end gap-2">
                                   <Button
                                     size="sm"
-                                    variant="outline"
-                                    disabled={savingKey !== null}
-                                    onClick={() => removeCategoryOverride(category)}
+                                    disabled={!dirty || savingKey !== null || !overrideAmount.trim()}
+                                    onClick={() => saveCategoryOverride(category)}
                                   >
-                                    Remove
+                                    {savingKey === key ? "Saving…" : "Save override"}
                                   </Button>
+                                  {savedOverride ? (
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={savingKey !== null}
+                                      onClick={() => removeCategoryOverride(category)}
+                                    >
+                                      Remove
+                                    </Button>
+                                  ) : null}
+                                </div>
+                                {message?.key === key ? (
+                                  <p role={message.error ? "alert" : "status"} className={`mt-1 text-[10px] ${message.error ? "text-clay-alert" : "text-teal-confirm"}`}>
+                                    {message.text}
+                                  </p>
                                 ) : null}
-                              </div>
-                              {message?.key === key ? (
-                                <p role={message.error ? "alert" : "status"} className={`mt-1 text-[10px] ${message.error ? "text-clay-alert" : "text-teal-confirm"}`}>
-                                  {message.text}
-                                </p>
-                              ) : null}
-                              {message?.key === rowKey ? (
-                                <p role={message.error ? "alert" : "status"} className={`mt-1 text-[10px] ${message.error ? "text-clay-alert" : "text-teal-confirm"}`}>
-                                  {message.text}
-                                </p>
-                              ) : null}
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })}
+                                {message?.key === `category:${category.slug}` ? (
+                                  <p role={message.error ? "alert" : "status"} className={`mt-1 text-[10px] ${message.error ? "text-clay-alert" : "text-teal-confirm"}`}>
+                                    {message.text}
+                                  </p>
+                                ) : null}
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })}
                     </Fragment>
                   ))}
                 </TableBody>
@@ -570,7 +568,7 @@ export function CategoryActivationPricingManager() {
             </CardContent>
           </Card>
         </>
-      )}
+      ) : null}
     </div>
   );
 }

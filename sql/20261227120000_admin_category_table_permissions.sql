@@ -12,10 +12,15 @@ grant select on public.marketplace_activation_tiers,
   public.marketplace_activation_prices,
   public.marketplace_activation_category_overrides
   to authenticated, service_role;
+grant update on public.marketplace_activation_tiers to service_role;
+grant select on
+  public.provider_category_registrations,
+  public.category_activation_payments
+  to authenticated;
 grant select, insert, update, delete on
   public.provider_category_registrations,
   public.category_activation_payments
-  to authenticated, service_role;
+  to service_role;
 
 drop policy if exists marketplace_activation_tiers_admin_read
   on public.marketplace_activation_tiers;
