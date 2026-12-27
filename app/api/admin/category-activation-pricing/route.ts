@@ -57,7 +57,7 @@ export async function GET() {
   const admin = await requireAdmin();
   if ("error" in admin) return admin.error;
 
-  const db = createAdminClient();
+  const db = admin.supabase;
   const [tiersResult, categoriesResult, countriesResult, pricesResult, overridesResult] =
     await Promise.all([
       db

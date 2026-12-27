@@ -38,7 +38,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Unknown verification status." }, { status: 400 });
   }
 
-  const supabase = createAdminClient();
+  const supabase = admin.supabase;
   let registrationsQuery = supabase
     .from("provider_category_registrations")
     .select(
