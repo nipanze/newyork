@@ -67,10 +67,12 @@ function exponent(currencyCode: string) {
   return ["UGX", "RWF"].includes(currencyCode.toUpperCase()) ? 0 : 2;
 }
 
-function displayAmount(amountMinorUnits: number, currencyCode: string) {
-  return (amountMinorUnits / 10 ** exponent(currencyCode)).toLocaleString("en", {
-    maximumFractionDigits: 0,
-  });
+function inputAmount(amountMinorUnits: number, currencyCode: string) {
+  return String(amountMinorUnits / 10 ** exponent(currencyCode));
+}
+
+function formatAmount(amount: number) {
+  return amount.toLocaleString("en", { maximumFractionDigits: 0 });
 }
 
 export function CategoryActivationPricingManager() {
@@ -136,7 +138,7 @@ export function CategoryActivationPricingManager() {
 
   function currentAmount(key: string, amountMinorUnits: number) {
     if (!selectedCountry) return "";
-    return amountDrafts[key] ?? displayAmount(amountMinorUnits, selectedCountry.currency_code);
+    return amountDrafts[key] ?? inputAmount(amountMinorUnits, selectedCountry.currency_code);
   }
 
   function currentActive(key: string, active: boolean) {
@@ -171,9 +173,7 @@ export function CategoryActivationPricingManager() {
     if (!selectedCountry) return;
     const saved = pricesByTier.get(tierCode);
     const key = `tier:${tierCode}:${countryCode}`;
-    const amount = Number(
-      currentAmount(key, saved?.activation_amount_minor_units ?? 0).replaceAll(",", "")
-    );
+    const amount = Number(currentAmount(key, saved?.activation_amount_minor_units ?? 0));
     const active = currentActive(key, saved?.active ?? false);
     if (!Number.isSafeInteger(amount) || amount < 0) {
       setMessage({ key, text: "Enter a non-negative whole-number price.", error: true });
@@ -205,7 +205,7 @@ export function CategoryActivationPricingManager() {
     const rawAmount = currentAmount(
       key,
       overridesByCategory.get(category.slug)?.activation_amount_minor_units ?? 0
-    ).replaceAll(",", "").trim();
+    ).trim();
     const amount = Number(rawAmount);
     if (!rawAmount || !Number.isSafeInteger(amount) || amount <= 0) {
       setMessage({ key, text: "An override price must be a positive whole number.", error: true });
@@ -336,8 +336,8 @@ export function CategoryActivationPricingManager() {
                     const active = currentActive(key, price?.active ?? false);
                     const tierActive = currentActive(`tier-status:${tierCode}`, tier?.active ?? false);
                     const dirty =
-                      amount.replaceAll(",", "") !==
-                        displayAmount(price?.activation_amount_minor_units ?? 0, selectedCountry.currency_code).replaceAll(",", "") ||
+                      amount !==
+                        inputAmount(price?.activation_amount_minor_units ?? 0, selectedCountry.currency_code) ||
                       active !== (price?.active ?? false);
                     const tierStatusDirty = tierActive !== (tier?.active ?? false);
                     return (
@@ -463,7 +463,7 @@ export function CategoryActivationPricingManager() {
                           const key = `override:${category.slug}:${countryCode}`;
                           const draft = amountDrafts[key];
                           const savedAmount = override
-                            ? displayAmount(override.activation_amount_minor_units, selectedCountry.currency_code)
+                            ? inputAmount(override.activation_amount_minor_units, selectedCountry.currency_code)
                             : "";
                           const overrideAmount = draft ?? savedAmount;
                           const tierAmount = currentAmount(
@@ -477,12 +477,12 @@ export function CategoryActivationPricingManager() {
                               settings.tiers.find((item) => item.tier_code === category.verification_tier)?.active ?? false
                             ) &&
                             currentActive(`tier:${category.verification_tier}:${countryCode}`, tierPrice?.active ?? false) &&
-                            Number((overrideAmount.trim() ? overrideAmount : tierAmount).replaceAll(",", "")) > 0;
+                            Number(overrideAmount.trim() ? overrideAmount : tierAmount) > 0;
                           const previewAmount = overrideAmount.trim() ? overrideAmount : tierAmount;
                           const previewLabel = hasEffectivePrice
-                            ? `${selectedCountry.currency_code} ${Number(previewAmount.replaceAll(",", "")).toLocaleString("en")}`
+                            ? `${selectedCountry.currency_code} ${formatAmount(Number(previewAmount))}`
                             : "Unavailable";
-                          const dirty = overrideAmount.trim() !== savedAmount.replaceAll(",", "");
+                          const dirty = overrideAmount.trim() !== savedAmount;
 
                           return (
                             <TableRow key={category.slug}>
