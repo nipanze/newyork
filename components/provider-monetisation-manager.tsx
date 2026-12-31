@@ -255,7 +255,7 @@ export function ProviderMonetisationManager({ countries }: { countries: Country[
                   <h4 className="text-sm font-semibold text-ink-900">Provider Plan</h4>
                   <p className="text-xs text-ink-500">All durations grant the same offer permission.</p>
                 </div>
-                <div className="grid gap-3 lg:grid-cols-3">
+                <div className="grid gap-3 xl:grid-cols-4">
                   {(["daily", "weekly", "monthly"] as const).map((duration) => {
                     const row = settings.providerPlanOptions.find(
                       (option) => option.country_code === country.code && option.duration_type === duration
@@ -286,25 +286,23 @@ export function ProviderMonetisationManager({ countries }: { countries: Country[
                       />
                     );
                   })}
+                  <div className="space-y-2">
+                    <PriceControl
+                      title={`Pro membership · ${proOption?.duration_months ?? 1} month`}
+                      saveLabel="Save Pro settings"
+                      price={getPriceDraft(proKey, proOption?.price_minor_units ?? 0)}
+                      enabled={getEnabledDraft(proKey, proOption?.enabled ?? false)}
+                      saving={savingKey === proKey}
+                      message={message?.key === proKey ? message : null}
+                      onPriceChange={(value) => setPriceDraft(proKey, value)}
+                      onEnabledChange={(value) => setEnabledDraft(proKey, value)}
+                      onSave={() => void saveProOption(country.code, country.currency_code, proOption, proKey)}
+                    />
+                    <p className="text-[11px] text-ink-500">
+                      Separate from Provider Plan; does not grant verification.
+                    </p>
+                  </div>
                 </div>
-              </section>
-
-              <section className="space-y-3 border-t border-paper-200 pt-5">
-                <div>
-                  <h4 className="text-sm font-semibold text-ink-900">Pro membership · {proOption?.duration_months ?? 1} month</h4>
-                  <p className="text-xs text-ink-500">Pro remains separate from Provider Plan and does not grant verification. Save the price and benefits together.</p>
-                </div>
-                <PriceControl
-                  title="Pro membership"
-                  saveLabel="Save Pro settings"
-                  price={getPriceDraft(proKey, proOption?.price_minor_units ?? 0)}
-                  enabled={getEnabledDraft(proKey, proOption?.enabled ?? false)}
-                  saving={savingKey === proKey}
-                  message={message?.key === proKey ? message : null}
-                  onPriceChange={(value) => setPriceDraft(proKey, value)}
-                  onEnabledChange={(value) => setEnabledDraft(proKey, value)}
-                  onSave={() => void saveProOption(country.code, country.currency_code, proOption, proKey)}
-                />
                 <div className="grid gap-2 sm:grid-cols-3">
                   {PRO_BENEFITS.map((benefit) => (
                     <label key={benefit.key} className="flex items-center gap-2 text-xs text-ink-700">
