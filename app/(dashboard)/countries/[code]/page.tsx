@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { Header } from "@/components/header";
 import { Card, CardContent } from "@/components/ui/card";
 import { CountryDetailControl } from "@/components/country-detail-control";
+import { getCountryFlag } from "@/lib/country-flags";
 
 export const dynamic = "force-dynamic";
 
@@ -95,7 +96,7 @@ export default async function CountryDetailPage({
       </div>
 
       <Header
-        title={`${country.name} (${country.code})`}
+        title={`${getCountryFlag(country.code)} ${country.name} (${country.code})`}
         description={`${country.currency_code} · ${country.phone_prefix} — Manage auth visibility, subscription pricing, and category availability.`}
       />
 

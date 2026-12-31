@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { getCountryFlag } from "@/lib/country-flags";
 import { getParam, hasFilters, type DashboardSearchParams } from "@/lib/dashboard-filters";
 
 type Option = {
@@ -81,7 +82,9 @@ export function AdminFilterForm({
               >
                 {field.options.map((option) => (
                   <option key={option.value} value={option.value}>
-                    {option.label}
+                    {field.name === "country" && getCountryFlag(option.value)
+                      ? `${getCountryFlag(option.value)} ${option.label}`
+                      : option.label}
                   </option>
                 ))}
               </select>

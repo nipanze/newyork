@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { getCountryFlag } from "@/lib/country-flags";
 import {
   Country,
   SUBSCRIPTION_PLAN_LABELS,
@@ -206,7 +207,7 @@ function MarketPricingRow({
     <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-4 hover:bg-paper-50 transition-colors">
       <div className="min-w-44">
         <div className="flex items-center gap-2">
-          <span className="font-semibold text-ink-900">{country.name}</span>
+          <span className="font-semibold text-ink-900">{getCountryFlag(country.code)} {country.name}</span>
           <Badge variant={country.is_active ? "confirm" : "neutral"} className="text-[10px]">
             {country.is_active ? "Live Market" : "Inactive"}
           </Badge>

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { getCountryFlag } from "@/lib/country-flags";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
@@ -244,7 +245,11 @@ export function ProviderCategoryRegistrationManager() {
                           {registration.provider?.full_name || "Provider"}
                         </Link>
                         <p className="mt-0.5 text-[11px] text-ink-500">
-                          {registration.provider?.country || "—"}
+                          {registration.provider?.country ? (
+                            <>
+                              {getCountryFlag(registration.provider.country)} {registration.provider.country}
+                            </>
+                          ) : "—"}
                           {registration.provider?.phone ? ` · ${registration.provider.phone}` : ""}
                         </p>
                         <Link

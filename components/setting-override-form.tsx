@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { getCountryFlag } from "@/lib/country-flags";
 import { validateSettingValue, type SettingValueType } from "@/lib/admin/setting-validation";
 
 type GlobalSetting = {
@@ -92,7 +93,7 @@ export function SettingOverrideForm({
           <option value="">Select a market</option>
           {countries.map((item) => (
             <option key={item.code} value={item.code}>
-              {item.name} ({item.code})
+              {getCountryFlag(item.code)} {item.name} ({item.code})
             </option>
           ))}
         </select>

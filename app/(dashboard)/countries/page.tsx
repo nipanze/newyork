@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/table";
 import { CountryToggles } from "@/components/country-toggles";
 import { StatCard } from "@/components/stat-card";
+import { getCountryFlag } from "@/lib/country-flags";
 import { formatAmount } from "@/lib/utils";
 import { Globe2, Layers, Users, UserCheck } from "lucide-react";
 
@@ -149,8 +150,8 @@ export default async function CountriesPage() {
                   </p>
                 ) : activeCountries.length === 1 ? (
                   <p>
-                    <span className="font-semibold text-ink-900">Single-country mode ({activeCountries[0].name}):</span>{" "}
-                    Login and registration in the users app are locked to {activeCountries[0].name} ({activeCountries[0].phone_prefix}).
+                    <span className="font-semibold text-ink-900">Single-country mode ({getCountryFlag(activeCountries[0].code)} {activeCountries[0].name}):</span>{" "}
+                    Login and registration in the users app are locked to {getCountryFlag(activeCountries[0].code)} {activeCountries[0].name} ({activeCountries[0].phone_prefix}).
                     The country selector arrow is hidden and the drawer will not open. Activate another country below to enable the country picker.
                   </p>
                 ) : (
@@ -158,7 +159,7 @@ export default async function CountriesPage() {
                     <span className="font-semibold text-ink-900">Multi-country mode ({activeCountries.length} active):</span>{" "}
                     Login and registration show the country selector drawer with only:{" "}
                     <span className="font-medium text-ink-900">
-                      {activeCountries.map((country) => `${country.name} (${country.phone_prefix})`).join(", ")}
+                      {activeCountries.map((country) => `${getCountryFlag(country.code)} ${country.name} (${country.phone_prefix})`).join(", ")}
                     </span>
                     .
                   </p>
@@ -197,7 +198,7 @@ export default async function CountriesPage() {
                             href={`/countries/${c.code}`}
                             className="font-medium text-ink-900 hover:underline"
                           >
-                            {c.name} <span className="text-ink-500">({c.code})</span>
+                            {getCountryFlag(c.code)} {c.name} <span className="text-ink-500">({c.code})</span>
                           </Link>
                           <p className="text-xs text-ink-500">
                             {c.currency_code} · {c.phone_prefix}

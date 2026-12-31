@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { getCountryFlag } from "@/lib/country-flags";
 import type { Country } from "@/lib/types";
 
 type ProviderPlanOption = {
@@ -240,7 +241,12 @@ export function ProviderMonetisationManager({ countries }: { countries: Country[
           <Card key={country.code}>
             <CardHeader className="flex-row items-center justify-between border-b border-paper-200">
               <div>
-                <CardTitle>{country.name}</CardTitle>
+                <div className="flex items-center gap-2">
+                  <span className="text-lg leading-none" aria-hidden="true">
+                    {getCountryFlag(country.code)}
+                  </span>
+                  <CardTitle>{getCountryFlag(country.code)} {country.name}</CardTitle>
+                </div>
                 <CardDescription className="mt-1">
                   {country.code} · {country.currency_code}
                 </CardDescription>

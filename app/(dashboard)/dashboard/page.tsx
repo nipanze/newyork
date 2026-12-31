@@ -4,6 +4,7 @@ import { StatCard } from "@/components/stat-card";
 import { AdminFilterForm } from "@/components/admin-filter-form";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { getCountryFlag } from "@/lib/country-flags";
 import { formatAmount, formatDateTime } from "@/lib/utils";
 import { buildQueryString, getParam, type DashboardSearchParams } from "@/lib/dashboard-filters";
 import {
@@ -452,7 +453,7 @@ export default async function DashboardOverviewPage({
             {marketsNeedingAttention.map((c: any) => (
               <RowLink key={c.code} href="/countries">
                 <div>
-                  <p className="text-sm font-medium text-ink-900">{c.name} ({c.code})</p>
+                  <p className="text-sm font-medium text-ink-900">{getCountryFlag(c.code)} {c.name} ({c.code})</p>
                   <p className="text-xs text-ink-500">
                     Market is inactive but has active loan listings
                   </p>

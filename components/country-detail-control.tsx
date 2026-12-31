@@ -15,6 +15,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { getCountryFlag } from "@/lib/country-flags";
 import { formatDateTime } from "@/lib/utils";
 import { SUBSCRIPTION_PLAN_LABELS } from "@/lib/types";
 
@@ -108,7 +109,7 @@ export function CountryDetailControl({
       const result = await response.json();
       if (!response.ok) throw new Error(result.error ?? "Could not update Forex availability.");
       setCountry((prev) => ({ ...prev, forex_enabled: nextValue }));
-      setNotice(`Forex ${nextValue ? "enabled" : "disabled"} for ${country.name}.`);
+      setNotice(`Forex ${nextValue ? "enabled" : "disabled"} for ${getCountryFlag(country.code)} ${country.name}.`);
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update Forex availability.");
@@ -346,7 +347,7 @@ export function CountryDetailControl({
       <Card>
         <CardHeader>
           <CardTitle className="text-sm">
-            Category Availability in {country.name} ({country.code})
+            Category Availability in {getCountryFlag(country.code)} {country.name} ({country.code})
           </CardTitle>
         </CardHeader>
         <CardContent className="p-0">

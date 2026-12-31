@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { getCountryFlag } from "@/lib/country-flags";
 import { SUBSCRIPTION_PLAN_LABELS, SUBSCRIPTION_PLANS } from "@/lib/types";
 
 type CampaignDraft = {
@@ -110,7 +111,7 @@ export function MarketerCampaignForm({
             className="h-9 rounded-md border border-paper-300 bg-white px-3 text-sm"
           >
             <option value="">All markets</option>
-            {countries.map((country) => <option key={country.code} value={country.code}>{country.name} ({country.code})</option>)}
+            {countries.map((country) => <option key={country.code} value={country.code}>{getCountryFlag(country.code)} {country.name} ({country.code})</option>)}
           </select>
         </label>
         <label className="grid gap-1 text-xs font-medium text-ink-700">

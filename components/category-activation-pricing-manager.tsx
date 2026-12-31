@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { getCountryFlag } from "@/lib/country-flags";
 import {
   Table,
   TableBody,
@@ -275,7 +276,7 @@ export function CategoryActivationPricingManager() {
               >
                 {settings.countries.map((country) => (
                   <option key={country.code} value={country.code}>
-                    {country.name} · {country.currency_code} · {country.is_active ? "Live" : "Inactive"}
+                    {getCountryFlag(country.code)} {country.name} · {country.currency_code} · {country.is_active ? "Live" : "Inactive"}
                   </option>
                 ))}
               </select>
@@ -311,7 +312,9 @@ export function CategoryActivationPricingManager() {
         <>
           <Card>
             <CardHeader>
-              <CardTitle className="text-sm">Tier prices · {selectedCountry.name}</CardTitle>
+              <CardTitle className="text-sm">
+                Tier prices · {getCountryFlag(selectedCountry.code)} {selectedCountry.name}
+              </CardTitle>
               <CardDescription>
                 The tier price is the default activation fee for categories assigned to that tier.
               </CardDescription>

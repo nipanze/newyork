@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { getCountryFlag } from "@/lib/country-flags";
 import { SUBSCRIPTION_PLAN_LABELS, SUBSCRIPTION_PLANS } from "@/lib/types";
 import {
   Table,
@@ -299,7 +300,8 @@ export function CategoryDetailControl({
                 return (
                   <TableRow key={country.code}>
                     <TableCell className="font-medium text-ink-900">
-                      {country.name} <span className="font-mono text-xs text-ink-500">({country.code})</span>
+                      {getCountryFlag(country.code)} {country.name}{" "}
+                      <span className="font-mono text-xs text-ink-500">({country.code})</span>
                     </TableCell>
                     <TableCell>
                       <Badge variant={country.is_active ? "confirm" : "neutral"}>

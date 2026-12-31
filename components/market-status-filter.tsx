@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
+import { getCountryFlag } from "@/lib/country-flags";
 
 export function MarketStatusFilter({
   countries,
@@ -36,7 +37,7 @@ export function MarketStatusFilter({
         <option value="">All markets</option>
         {countries?.map((c) => (
           <option key={c.code} value={c.code}>
-            {c.name}
+            {getCountryFlag(c.code)} {c.name}
           </option>
         ))}
       </select>
