@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/supabase/require-admin";
 import { createAdminClient } from "@/lib/supabase/admin";
 
+export const dynamic = "force-dynamic";
+
 const MAX_PRICE = 9_999_999_999_999;
 const durations = ["daily", "weekly", "monthly"] as const;
 const proBenefits = [
@@ -37,14 +39,14 @@ export async function GET() {
   if (error) {
     return NextResponse.json(
       { error: `Could not load monetisation settings: ${error.message}` },
-      { status: 500 }
+      { status: 500, headers: { "Cache-Control": "no-store" } }
     );
   }
 
   return NextResponse.json({
     providerPlanOptions: providerPlanOptions.data ?? [],
     proMembershipOptions: proMembershipOptions.data ?? [],
-  });
+  }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function PATCH(request: Request) {

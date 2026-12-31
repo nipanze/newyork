@@ -62,7 +62,9 @@ export function ProviderMonetisationManager({ countries }: { countries: Country[
     setLoading(true);
     setLoadingError(null);
     try {
-      const response = await fetch("/api/admin/provider-monetisation");
+      const response = await fetch("/api/admin/provider-monetisation", {
+        cache: "no-store",
+      });
       const body = await response.json();
       if (!response.ok) {
         throw new Error(body.error || "Could not load provider monetisation settings.");
