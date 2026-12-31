@@ -21,6 +21,7 @@ import {
   type DashboardSearchParams,
 } from "@/lib/dashboard-filters";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { searchAdminUserIdsByEmail } from "@/lib/admin/account-search";
 
 export const dynamic = "force-dynamic";
 
@@ -54,12 +55,24 @@ export default async function TransactionsPage({
     allowedUserIds = [userQ];
   } else if (userNameQ) {
     const supabaseAdmin = createAdminClient();
-    const { data: matchedProfiles, error: profileError } = await supabaseAdmin
+    const nameSearch = supabaseAdmin
       .from("profiles")
       .select("id")
       .ilike("full_name", `%${userNameQ}%`);
+    const [nameResult, emailUserIds] = await Promise.all([
+      nameSearch,
+      userNameQ.includes("@")
+        ? searchAdminUserIdsByEmail(userNameQ)
+        : Promise.resolve([]),
+    ]);
+    const { data: matchedProfiles, error: profileError } = nameResult;
     if (profileError) throw new Error(`Could not search users: ${profileError.message}`);
-    allowedUserIds = (matchedProfiles ?? []).map((p) => p.id);
+    allowedUserIds = [
+      ...new Set([
+        ...(matchedProfiles ?? []).map((profile) => profile.id),
+        ...emailUserIds,
+      ]),
+    ];
   }
 
   const { data: countries, error: countriesError } = await supabase.from("countries").select("code, name").order("code");
@@ -78,7 +91,7 @@ export default async function TransactionsPage({
         />
         <main className="flex-1 space-y-4 overflow-y-auto p-6">
           <AdminFilterForm resetHref="/transactions" searchParams={params} fields={buildFields(countryOptions)} />
-          <p className="py-10 text-center text-sm text-ink-500">No users match the name filter.</p>
+          <p className="py-10 text-center text-sm text-ink-500">No users match this filter.</p>
         </main>
       </>
     );
@@ -195,7 +208,7 @@ function isMissingTransactionsTable(error: { code?: string; message: string }) {
 
 function buildFields(countryOptions: { label: string; value: string }[]) {
   return [
-    { name: "userName", label: "User name", placeholder: "Full name" },
+    { name: "userName", label: "User name or email", placeholder: "Full name or email" },
     { name: "country", label: "Country", type: "select" as const, options: countryOptions },
     {
       name: "type",

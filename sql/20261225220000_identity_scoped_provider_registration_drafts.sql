@@ -125,12 +125,20 @@ revoke all on function private.stamp_provider_service_registration_draft()
 commit;
 
 -- Explicit identity switches may consume the account-owned destination draft.
-create or replace function public.switch_provider_identity(
+-- Keep this overload's final argument required so four-argument calls resolve
+-- to the existing RPC rather than becoming ambiguous with this overload.
+begin;
+
+drop function if exists public.switch_provider_identity(
+  text, text, jsonb, boolean, jsonb
+);
+
+create function public.switch_provider_identity(
   p_category_slug text,
   p_to_identity text,
   p_presentation jsonb,
   p_confirm boolean,
-  p_setup_draft jsonb default '{}'::jsonb
+  p_setup_draft jsonb
 ) returns jsonb
 language plpgsql
 security definer
@@ -154,3 +162,6 @@ revoke all on function public.switch_provider_identity(text,text,jsonb,boolean,j
   from public, anon;
 grant execute on function public.switch_provider_identity(text,text,jsonb,boolean,jsonb)
   to authenticated;
+
+notify pgrst, 'reload schema';
+commit;

@@ -320,7 +320,7 @@ as $$
   join public.marketplace_activation_tiers tier
     on tier.tier_code = category.verification_tier
   left join public.countries country
-    on country.code = upper(p_country_code)
+    on country.code = upper(coalesce(nullif(p_country_code, ''), 'UG'))
   left join public.marketplace_activation_prices price
     on price.tier_id = tier.id
    and price.country_code = country.code
@@ -441,7 +441,7 @@ as $$
   left join public.profiles profile on profile.id = registration.user_id
   left join lateral private.resolve_marketplace_activation_price(
     registration.category_slug,
-    profile.country
+    coalesce(profile.country, 'UG')
   ) pricing on true
   left join lateral (
     select
@@ -545,15 +545,15 @@ begin
   select * into v_profile
   from public.profiles
   where id = v_user;
-  if not found or v_profile.country is null then
-    raise exception 'Select a valid market before paying to activate this category.'
+  if not found then
+    raise exception 'Your profile is required before paying to activate this category.'
       using errcode = 'P0215';
   end if;
 
   select * into v_pricing
   from private.resolve_marketplace_activation_price(
     p_category_slug,
-    v_profile.country
+    coalesce(v_profile.country, 'UG')
   );
   if not found or not v_pricing.active
      or v_pricing.activation_amount_minor_units is null

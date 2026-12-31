@@ -8,6 +8,14 @@ alter table public.marketplace_activation_category_overrides enable row level se
 alter table public.provider_category_registrations enable row level security;
 alter table public.category_activation_payments enable row level security;
 
+revoke all on
+  public.marketplace_activation_tiers,
+  public.marketplace_activation_prices,
+  public.marketplace_activation_category_overrides,
+  public.provider_category_registrations,
+  public.category_activation_payments
+  from public, anon, authenticated;
+
 grant select on public.marketplace_activation_tiers,
   public.marketplace_activation_prices,
   public.marketplace_activation_category_overrides

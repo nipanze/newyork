@@ -1208,13 +1208,20 @@ commit;
 -- Optional setup-draft parameter used by the confirmed identity switch client.
 -- The existing four-argument switch RPC performs the identity change and
 -- activation/verification checks. The setup payload is consumed only after
--- explicit confirmation and never by preview/draft reads.
-create or replace function public.switch_provider_identity(
+-- explicit confirmation and never by preview/draft reads. Keep this overload's
+-- final argument required so four-argument calls remain unambiguous.
+begin;
+
+drop function if exists public.switch_provider_identity(
+  text, text, jsonb, boolean, jsonb
+);
+
+create function public.switch_provider_identity(
   p_category_slug text,
   p_to_identity text,
   p_presentation jsonb,
   p_confirm boolean,
-  p_setup_draft jsonb default '{}'::jsonb
+  p_setup_draft jsonb
 ) returns jsonb
 language plpgsql
 security definer
@@ -1242,6 +1249,7 @@ grant execute on function public.switch_provider_identity(text,text,jsonb,boolea
 
 -- Refresh PostgREST's cached table/view columns after the catalog DDL.
 notify pgrst, 'reload schema';
+commit;
 
 -- ============================================================================
 -- END MERGED SECTION (1/52): patch_provider_services_v2_catalog.sql

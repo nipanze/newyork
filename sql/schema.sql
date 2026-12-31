@@ -76,7 +76,7 @@
 --   7) `v_loan_listings` and `v_lender_offers` now expose `country` and
 --      `currency_code` (joined from `countries`) alongside every amount.
 --      `v_marketplace_activity` is now groupable by `country`.
---   8) New `transactions` table (Stage 6 — Flutterwave or equivalent).
+--   8) New `transactions` table for Nipanze payment processing.
 --      Scoped strictly to Nipanze's own revenue (subscriptions, and the
 --      contact-unlock fee if that open decision is ever resolved to "yes").
 --      NEVER touches P2P loan funds. Only a verified webhook may write
@@ -920,7 +920,7 @@ CREATE TABLE referrals (
 
 
 -- ============================================
--- TABLE: transactions  (Stage 6 — Flutterwave or equivalent aggregator)
+-- TABLE: transactions  (Nipanze payment provider transactions)
 -- Scoped STRICTLY to Nipanze's own revenue: subscription charges, and the
 -- contact-unlock fee IF that open decision is ever resolved to "yes".
 -- NEVER touches money between a borrower and a lender — that stays
@@ -938,7 +938,7 @@ CREATE TABLE transactions (
     currency_code            TEXT NOT NULL,
     country                  TEXT NOT NULL REFERENCES countries(code),   -- payer's country at time of charge
 
-    provider                 TEXT NOT NULL DEFAULT 'flutterwave',        -- plain text, not enum, so a second processor can be added later
+    provider                 TEXT NOT NULL DEFAULT 'pesajet',
     provider_tx_ref          TEXT NOT NULL UNIQUE,                        -- idempotency key Nipanze generates, sent to the provider
     provider_tx_id           TEXT,                                        -- provider's own reference, populated on webhook confirm
 
@@ -962,9 +962,7 @@ COMMENT ON TABLE transactions IS
  never via the client-side post-payment redirect. A user''s subscriptions.plan upgrades only
  after a linked transaction reaches ''successful'' — never optimistically.';
 COMMENT ON COLUMN transactions.provider IS
-'Plain text, not an enum, specifically so a second processor can be added later (e.g. a
- card-only fallback, or a different aggregator for a market Flutterwave covers thinly) without
- a schema migration.';
+'Plain-text identifier for the provider used by this transaction.';
 
 CREATE INDEX idx_tx_user_id  ON transactions (user_id);
 CREATE INDEX idx_tx_status   ON transactions (status);
