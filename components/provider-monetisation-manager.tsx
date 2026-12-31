@@ -241,12 +241,7 @@ export function ProviderMonetisationManager({ countries }: { countries: Country[
           <Card key={country.code}>
             <CardHeader className="flex-row items-center justify-between border-b border-paper-200">
               <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-lg leading-none" aria-hidden="true">
-                    {getCountryFlag(country.code)}
-                  </span>
-                  <CardTitle>{getCountryFlag(country.code)} {country.name}</CardTitle>
-                </div>
+                <CardTitle>{getCountryFlag(country.code)} {country.name}</CardTitle>
                 <CardDescription className="mt-1">
                   {country.code} · {country.currency_code}
                 </CardDescription>
