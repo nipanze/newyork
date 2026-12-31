@@ -103,7 +103,6 @@ export async function PATCH(request: Request) {
   let rpcName: string;
   let rpcArgs: Record<string, unknown>;
   let entityType: string;
-  let entityKey: string;
   let action: string;
   let previous: Record<string, unknown> | null = null;
   let query;
@@ -119,7 +118,6 @@ export async function PATCH(request: Request) {
       );
     }
     entityType = "provider_plan_options";
-    entityKey = `${country.code}:${value.duration_type}`;
     action = "update_provider_plan_option";
     rpcName = "admin_set_provider_plan_option";
     rpcArgs = {
@@ -151,7 +149,6 @@ export async function PATCH(request: Request) {
       );
     }
     entityType = "pro_membership_options";
-    entityKey = country.code;
     action = "update_pro_membership_option";
     rpcName = "admin_set_pro_membership_option";
     rpcArgs = {
@@ -185,7 +182,7 @@ export async function PATCH(request: Request) {
     user_id: admin.user.id,
     event_type: "admin_action",
     entity_type: entityType,
-    entity_id: entityKey,
+    entity_id: null,
     action,
     old_values: previous,
     new_values: { ...rpcArgs, currency_code: country.currency_code },
