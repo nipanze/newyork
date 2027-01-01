@@ -183,10 +183,11 @@ export async function PATCH(request: Request) {
       user_id: admin.user.id,
       event_type: "admin_action",
       entity_type: "marketplace_activation_tiers",
-      entity_id: body.tier_code,
+      entity_id: null,
       action: "update_marketplace_activation_tier_status",
       old_values: current,
       new_values: { tier_code: body.tier_code, active: body.active },
+      metadata: { entity_key: body.tier_code },
     });
     if (auditError) {
       return NextResponse.json(
@@ -354,10 +355,11 @@ export async function PATCH(request: Request) {
     user_id: admin.user.id,
     event_type: "admin_action",
     entity_type: entityType,
-    entity_id: entityId,
+    entity_id: null,
     action,
     old_values: previous,
     new_values: { ...rpcArgs, ...(currencyCode ? { currency_code: currencyCode } : {}) },
+    metadata: { entity_key: entityId },
   });
   if (auditError) {
     return NextResponse.json({ error: `Pricing was saved but audit logging failed: ${auditError.message}` }, { status: 500 });

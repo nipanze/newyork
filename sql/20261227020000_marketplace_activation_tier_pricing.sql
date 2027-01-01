@@ -732,7 +732,7 @@ begin
   end if;
 
   select * into v_tier from public.marketplace_activation_tiers
-  where tier_code = p_tier_code and active;
+  where tier_code = p_tier_code;
   if not found then
     raise exception 'The selected activation tier is not active.' using errcode = 'P0002';
   end if;
