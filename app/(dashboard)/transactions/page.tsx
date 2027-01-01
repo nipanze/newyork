@@ -25,11 +25,12 @@ import { searchAdminUserIdsByEmail } from "@/lib/admin/account-search";
 
 export const dynamic = "force-dynamic";
 
-const STATUS_VARIANT: Record<TransactionStatus, "confirm" | "signal" | "alert" | "neutral"> = {
+const STATUS_VARIANT: Record<TransactionStatus | "cancelled", "confirm" | "signal" | "alert" | "neutral"> = {
   successful: "confirm",
   pending: "signal",
   failed: "alert",
   reversed: "alert",
+  cancelled: "alert",
 };
 
 export default async function TransactionsPage({
@@ -97,22 +98,70 @@ export default async function TransactionsPage({
     );
   }
 
-  let query = supabase
+  const from = (page - 1) * pageSize;
+  const through = from + pageSize - 1;
+  const includeCategoryPayments = !typeQ || typeQ === "category_activation";
+  const includeOtherTransactions = typeQ !== "category_activation";
+
+  // Category activation payments carry their category and payment status in a
+  // dedicated table. Use those rows instead of their mirrored transaction rows.
+  let transactionQuery = supabase
     .from("transactions")
     .select("id, user_id, type, amount, currency_code, currency_symbol, country, provider, status, created_at", {
       count: "exact",
     })
+    .neq("type", "category_activation")
     .order("created_at", { ascending: false });
+  if (countryQ) transactionQuery = transactionQuery.eq("country", countryQ);
+  if (statusQ) transactionQuery = transactionQuery.eq("status", statusQ);
+  if (typeQ) transactionQuery = transactionQuery.eq("type", typeQ);
+  if (fromQ) transactionQuery = transactionQuery.gte("created_at", `${fromQ}T00:00:00.000Z`);
+  if (toQ) transactionQuery = transactionQuery.lte("created_at", `${toQ}T23:59:59.999Z`);
+  if (allowedUserIds) transactionQuery = transactionQuery.in("user_id", allowedUserIds);
 
-  if (countryQ) query = query.eq("country", countryQ);
-  if (statusQ) query = query.eq("status", statusQ);
-  if (typeQ) query = query.eq("type", typeQ);
-  if (fromQ) query = query.gte("created_at", `${fromQ}T00:00:00.000Z`);
-  if (toQ) query = query.lte("created_at", `${toQ}T23:59:59.999Z`);
-  if (allowedUserIds) query = query.in("user_id", allowedUserIds);
+  let categoryPaymentQuery = supabase
+    .from("category_activation_payments")
+    .select("id, user_id, category_slug, amount_minor_units, currency_code, currency_symbol, country_code, status, created_at", {
+      count: "exact",
+    })
+    .order("created_at", { ascending: false });
+  if (countryQ) categoryPaymentQuery = categoryPaymentQuery.eq("country_code", countryQ);
+  if (statusQ) categoryPaymentQuery = categoryPaymentQuery.eq("status", statusQ);
+  if (fromQ) categoryPaymentQuery = categoryPaymentQuery.gte("created_at", `${fromQ}T00:00:00.000Z`);
+  if (toQ) categoryPaymentQuery = categoryPaymentQuery.lte("created_at", `${toQ}T23:59:59.999Z`);
+  if (allowedUserIds) categoryPaymentQuery = categoryPaymentQuery.in("user_id", allowedUserIds);
 
-  const from = (page - 1) * pageSize;
-  const { data: transactions, count, error } = await query.range(from, from + pageSize - 1);
+  const [transactionResult, categoryPaymentResult] = await Promise.all([
+    includeOtherTransactions
+      ? transactionQuery.range(0, through)
+      : Promise.resolve({ data: [], count: 0, error: null }),
+    includeCategoryPayments
+      ? categoryPaymentQuery.range(0, through)
+      : Promise.resolve({ data: [], count: 0, error: null }),
+  ]);
+
+  const error = transactionResult.error ?? categoryPaymentResult.error;
+  const transactions = [
+    ...(transactionResult.data ?? []).map((tx) => ({
+      ...tx,
+      displayType: tx.type.replaceAll("_", " "),
+    })),
+    ...(categoryPaymentResult.data ?? []).map((payment) => ({
+      id: payment.id,
+      user_id: payment.user_id,
+      type: "category_activation",
+      displayType: `category activation · ${payment.category_slug.replaceAll("_", " ")}`,
+      amount: payment.amount_minor_units,
+      currency_code: payment.currency_code,
+      currency_symbol: payment.currency_symbol,
+      country: payment.country_code ?? "—",
+      provider: "flutterwave",
+      status: payment.status,
+      created_at: payment.created_at,
+    })),
+  ].sort((first, second) => second.created_at.localeCompare(first.created_at)).slice(from, through + 1);
+  const count = (includeOtherTransactions ? transactionResult.count ?? 0 : 0) +
+    (includeCategoryPayments ? categoryPaymentResult.count ?? 0 : 0);
 
   // Resolve user profile names
   const userIds = [...new Set((transactions ?? []).map((t) => t.user_id).filter(Boolean))];
@@ -164,7 +213,7 @@ export default async function TransactionsPage({
                         <span className="text-xs text-ink-500">{tx.user_id.slice(0, 8)}…</span>
                       )}
                     </TableCell>
-                    <TableCell className="capitalize">{tx.type.replace("_", " ")}</TableCell>
+                    <TableCell className="capitalize">{tx.displayType}</TableCell>
                     <TableCell className="font-tabular">
                       {formatTransactionAmount(tx.amount, tx.currency_code, tx.currency_symbol)}
                     </TableCell>
